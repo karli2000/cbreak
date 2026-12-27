@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { statSync } from "node:fs";
+import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { authFileName } from "../../plugin/helper/auth";
 import { adminClient, bareUser, env, hasDb, runId, setup, teardown, testRoom, userClient } from "./_env";
@@ -69,17 +69,94 @@ test("maps RPC errors to codes", async () => {
   await h.stop();
 });
 
-test("writes the auth file with mode 600 and logout clears it", async () => {
+test("writes the auth file with mode 600; logout leaves no token in it and ends the session on the server", async () => {
   const u = await userClient("hp2");
-  const h = await startHelper({ session: await sessionOf(u) });
+  const session = await sessionOf(u);
+  const h = await startHelper({ session });
   await h.waitFor("auth");
   const f = join(h.dataDir, authFileName(env().url)); // auth-127.0.0.1_54321.json: the local stack's own file
   expect(statSync(f).mode & 0o777).toBe(0o600);
+  expect(readFileSync(f, "utf8")).toContain(session.refresh_token);
   expect(await h.call("/logout")).toEqual({ ok: true, data: {} });
   expect(await h.waitFor("auth")).toMatchObject({ state: "signed_out" });
-  expect(() => statSync(f)).toThrow();
+  // 0.3.12: a marker naming the ended session stays (no token), so no other helper writes the login back
+  const left = JSON.parse(readFileSync(f, "utf8"));
+  expect(left.session).toBeNull();
+  expect(left.ended).toHaveLength(1);
+  expect(JSON.stringify(left)).not.toContain(session.refresh_token);
+  expect(JSON.stringify(left)).not.toContain(session.access_token);
+  expect(statSync(f).mode & 0o777).toBe(0o600);
+  expect(await h.call("/status")).toMatchObject({ ok: true, data: { auth: { state: "signed_out" } } });
+  // the server ended the session: its refresh token is dead
+  const res = await fetch(`${env().url}/auth/v1/token?grant_type=refresh_token`, {
+    method: "POST",
+    headers: { apikey: env().anonKey, "content-type": "application/json" },
+    body: JSON.stringify({ refresh_token: session.refresh_token }),
+  });
+  expect(res.status).toBeGreaterThanOrEqual(400);
   await h.stop();
 });
+
+test("a logout in one helper signs out a second helper of the same login, and the login is not written back", async () => {
+  const u = await userClient("hp2b");
+  const session = await sessionOf(u);
+  const a = await startHelper({ session });
+  const b = await startHelper({ env: { CBREAK_DATA_DIR: a.dataDir, CBREAK_TICK_MS: "300" } }); // the same data folder
+  expect(await a.waitFor("auth")).toMatchObject({ state: "ready" });
+  expect(await b.waitFor("auth")).toMatchObject({ state: "ready" });
+  expect(await b.call("/join", { room: testRoom })).toMatchObject({ ok: true, data: { room: testRoom } }); // b is on a break
+  expect(await a.call("/logout")).toEqual({ ok: true, data: {} });
+  expect(await b.waitFor("auth", (e) => e.state === "signed_out", 5000)).toMatchObject({ state: "signed_out" });
+  // the mod is told that the room is gone, so the break ends instead of showing a dead room
+  expect(await b.waitFor("room_lost", undefined, 5000)).toMatchObject({ code: "not_signed_in" });
+  expect(await b.call("/status")).toMatchObject({ ok: true, data: { auth: { state: "signed_out" }, room: null } });
+  expect(await b.call("/nickname/check", { nick: "whoever" })).toMatchObject({ ok: false, code: "not_signed_in" });
+  await Bun.sleep(700); // two more ticks of b
+  const f = join(a.dataDir, authFileName(env().url));
+  expect(JSON.parse(readFileSync(f, "utf8")).session).toBeNull();
+  await a.stop();
+  await b.stop();
+});
+
+test("a helper that lost its login follows a new login made in another helper, and says so", async () => {
+  const first = await userClient("hp2c");
+  const second = await userClient("hp2d");
+  const a = await startHelper({ session: await sessionOf(first) });
+  const b = await startHelper({ env: { CBREAK_DATA_DIR: a.dataDir, CBREAK_TICK_MS: "300" } });
+  expect(await a.waitFor("auth")).toMatchObject({ state: "ready", nickname: first.nickname });
+  expect(await b.waitFor("auth")).toMatchObject({ state: "ready", nickname: first.nickname });
+  expect(await a.call("/logout")).toEqual({ ok: true, data: {} });
+  expect(await b.waitFor("auth", (e) => e.state === "signed_out", 5000)).toMatchObject({ state: "signed_out" });
+  // someone signs in anew (here: the file gets another account's login, as a login in `a` would write it)
+  const f = join(a.dataDir, authFileName(env().url));
+  const was = JSON.parse(readFileSync(f, "utf8"));
+  writeFileSync(f, JSON.stringify({ ...was, session: await sessionOf(second) }), { mode: 0o600 });
+  expect(await b.waitFor("auth", (e) => e.state === "ready", 5000)).toMatchObject({ nickname: second.nickname });
+  expect(await b.call("/status")).toMatchObject({ ok: true, data: { auth: { state: "ready", nickname: second.nickname } } });
+  // the first login stays ended next to the new one
+  expect(JSON.parse(readFileSync(f, "utf8")).ended).toEqual(was.ended);
+  await a.stop();
+  await b.stop();
+});
+
+test("without a network, logout still answers and leaves no token behind", async () => {
+  const u = await userClient("hp2e");
+  const session = await sessionOf(u);
+  // a backend nobody listens on: every request is refused
+  const dead = "http://127.0.0.1:1";
+  const dataDir = makeDataDir();
+  const f = join(dataDir, authFileName(dead));
+  writeFileSync(f, JSON.stringify({ version: 1, url: dead, session }), { mode: 0o600 });
+  const h = await startHelper({ env: { CBREAK_DATA_DIR: dataDir, CBREAK_SUPABASE_URL: dead } });
+  await h.waitFor("auth"); // signed_out: the login could not be checked
+  const started = Date.now();
+  expect(await h.call("/logout")).toEqual({ ok: true, data: {} });
+  expect(Date.now() - started).toBeLessThan(10_000);
+  const left = readFileSync(f, "utf8");
+  expect(left).not.toContain(session.refresh_token);
+  expect(JSON.parse(left).session).toBeNull();
+  await h.stop();
+}, 30_000);
 
 test("exits and leaves after idle timeout", async () => {
   const u = await userClient("hp3");

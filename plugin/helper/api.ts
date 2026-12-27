@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Api, ApiPath, HelperEvent, LoginInfo } from '../shared/protocol'
-import { AuthStore, authState, ensureFreshSession, peekSession } from './auth'
+import { AuthStore, authState, ensureFreshSession, forgetSession, peekSession, revokeSession } from './auth'
 import { existsSync } from 'node:fs'
 import { isRemote, openBrowser, startLogin, type Login } from './login'
 import { NicknameCache, RoomSession } from './room'
@@ -32,6 +32,12 @@ export type Routes = { [P in ApiPath]?: Handler<P> }
 
 /** Routes that work without a session. */
 export const SIGNED_OUT_OK: ReadonlySet<string> = new Set(['/ping', '/status', '/login', '/login/finish'])
+
+/**
+ * Routes that must not wait for a session refresh: a logout has to work without a network, and a
+ * refresh before it would fail (or hang) exactly then. `/logout` reads memory and the file itself.
+ */
+export const NO_REFRESH: ReadonlySet<string> = new Set(['/logout'])
 
 /** Calls the github-age Edge Function once; failures are ignored (email test users get 400). */
 export async function fetchGithubAge(client: SupabaseClient): Promise<void> {
@@ -76,7 +82,8 @@ function beginLogin(ctx: Ctx): Promise<PendingLogin> {
     ctx.emit({ type: 'login', ...info })
     done
       .then(async (session) => {
-        await ctx.store.write(session)
+        // false only for a login that a logout already ended: not signed in then
+        if (!(await ctx.store.write(session))) throw new Error('signed out again before the sign-in finished')
         ctx.signedIn = true
         await emitAuth(ctx)
         await fetchGithubAgeIfNeeded(ctx.client)
@@ -122,11 +129,60 @@ export async function emitAuth(ctx: Pick<Ctx, 'client' | 'emit'>): Promise<void>
   }
 }
 
-/** Best effort: a failing leave must never block logout or account deletion. */
+/** How long a logout or an account deletion waits for leave_room. */
+const LEAVE_WAIT_MS = 3000
+
+/** Best effort: a failing or hanging leave must never block logout or account deletion. */
 async function leaveIfJoined(ctx: Ctx): Promise<void> {
   const room = ctx.room
   ctx.room = null
-  if (room) await room.leave().catch(() => {})
+  if (room) await Promise.race([room.leave().catch(() => {}), new Promise((r) => setTimeout(r, LEAVE_WAIT_MS))])
+}
+
+/** How long a logout waits for the server to end the session. */
+const REVOKE_WAIT_MS = 5000
+/** How long a logout waits for the store lock before it writes its marker without it. */
+const LOGOUT_LOCK_WAIT_MS = 1000
+
+/**
+ * Ends the login on this machine first, whatever the network does: both the one this helper holds
+ * and the one on file (they differ when the person signed in anew in another Claude Code session).
+ * The file keeps only the ended session ids (`AuthStore.end`), so no helper process writes a login
+ * back, and the client forgets the session. Then the server is asked to end each session, best
+ * effort (`auth.signOut()` is not used: it keeps the session when the server cannot be reached).
+ * `not_signed_in` when there is no login at all.
+ */
+async function signOutHere(ctx: Ctx): Promise<void> {
+  const held = await peekSession(ctx.client)
+  const mark = async () => {
+    const s = await ctx.store.read()
+    await ctx.store.end(held, s)
+    return s
+  }
+  // under the lock when it is free, so no write of another helper lands between its check and our
+  // marker; a short wait only, because a refresh that hangs on a dead network holds the lock, and
+  // every later write re-reads the ended list anyway
+  let onFile: Awaited<ReturnType<typeof mark>> = null
+  let failed: unknown = null
+  try {
+    onFile = await ctx.store.withLock(mark, LOGOUT_LOCK_WAIT_MS)
+  } catch {
+    try {
+      onFile = await mark()
+    } catch (e) {
+      failed = e // the file cannot be changed (read-only, full disk): still sign out here and on the server
+      onFile = await ctx.store.read()
+    }
+  }
+  forgetSession(ctx.client)
+  const was = ctx.signedIn
+  ctx.signedIn = false
+  if (held || onFile || was) ctx.emit({ type: 'auth', state: 'signed_out' })
+  const sessions = [held, onFile].filter((s, i, all): s is NonNullable<typeof s> => !!s && all.findIndex((o) => o?.refresh_token === s.refresh_token) === i)
+  const revoke = Promise.all(sessions.map((s) => revokeSession(ctx.client, s)))
+  await Promise.race([revoke, new Promise((r) => setTimeout(r, REVOKE_WAIT_MS))])
+  if (failed) throw failed
+  if (!held && !onFile) throw new CoffeeError('not_signed_in')
 }
 
 /** The room session for the signed-in user, created on first use. */
@@ -168,19 +224,13 @@ export const routes: Routes = {
   },
   '/logout': async (ctx) => {
     await leaveIfJoined(ctx)
-    await ctx.client.auth.signOut({ scope: 'local' })
-    await ctx.store.clear()
-    ctx.signedIn = false
-    ctx.emit({ type: 'auth', state: 'signed_out' })
+    await signOutHere(ctx)
     return {}
   },
   '/delete-account': async (ctx) => {
     await leaveIfJoined(ctx)
     await rpc(ctx.client, 'delete_my_account')
-    await ctx.client.auth.signOut({ scope: 'local' }).catch(() => {})
-    await ctx.store.clear()
-    ctx.signedIn = false
-    ctx.emit({ type: 'auth', state: 'signed_out' })
+    await signOutHere(ctx)
     return {}
   },
   '/join': async (ctx, { room, instance }) => (await roomOf(ctx)).join(room, instance),
@@ -222,7 +272,9 @@ export function createFetchHandler(ctx: Ctx, table: Routes = routes) {
     }
     if (typeof body !== 'object' || body === null || Array.isArray(body)) return json({ ok: false, code: 'bad_request' }, 400)
     try {
-      if (!SIGNED_OUT_OK.has(path)) {
+      if (NO_REFRESH.has(path)) {
+        // no refresh: see NO_REFRESH
+      } else if (!SIGNED_OUT_OK.has(path)) {
         // supabase-js refreshes on its own if the token expired, outside our lock: refresh under the lock first
         const session = await ensureFreshSession(ctx.client, ctx.store, ctx.marginS)
         if (!session) return json({ ok: false, code: 'not_signed_in' })

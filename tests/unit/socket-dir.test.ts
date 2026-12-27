@@ -15,6 +15,10 @@ test('XDG_RUNTIME_DIR wins, then /run/user/<uid>, then the temp dir', () => {
   expect([`/run/user/${uid}`, tmpdir()]).toContain(b)
 })
 
+test('a relative or empty XDG_RUNTIME_DIR is ignored', () => {
+  for (const v of ['', 'run', './run']) expect([`/run/user/${uid}`, tmpdir()]).toContain(socketBase({ XDG_RUNTIME_DIR: v }, uid))
+})
+
 test('creates cbreak-<uid> with mode 700', () => {
   const b = base()
   const s = socketDir(b, uid)

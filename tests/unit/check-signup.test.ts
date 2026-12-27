@@ -4,25 +4,48 @@ import { appName, appSlug, checkSignup } from '../../scripts/check-signup'
 const BASE = 'https://proj.supabase.co'
 const LOGIN_PAGE = '<p>Sign in to GitHub\n to continue to <strong class="x">Coffee Break app</strong></p>'
 
-type World = { github?: boolean; disableSignup?: boolean; clientId?: string; back?: string; apiStatus?: number; appPage?: string; loginPage?: string }
+type World = {
+  github?: boolean
+  disableSignup?: boolean
+  clientId?: string
+  back?: string
+  apiStatus?: number
+  appPage?: string
+  loginPage?: string
+  /** Other switches of `/auth/v1/settings`, e.g. `{ email: true }`. */
+  external?: Record<string, boolean>
+  /** Redirect patterns that accept everything they are asked for (a hole in the allow-list). */
+  open?: RegExp
+  /** What an anonymous join of a public Realtime channel gets; absent = the check is not run. */
+  join?: 'joined' | 'refused' | 'unknown'
+}
+const SITE = 'https://mod.cbreak.dev'
 
 /** A fake internet: Supabase Auth, GitHub's sign-in page, GitHub's app API and app page. */
 function world(w: World = {}) {
   const calls: string[] = []
+  const asked: string[] = []
   const fetchFn = async (url: string): Promise<Response> => {
     calls.push(url)
     const u = new URL(url)
     if (u.origin === BASE && u.pathname === '/auth/v1/settings') {
-      return Response.json({ external: { github: w.github ?? true }, disable_signup: w.disableSignup ?? false })
+      return Response.json({
+        external: { github: w.github ?? true, email: false, phone: false, anonymous_users: false, google: false, ...w.external },
+        disable_signup: w.disableSignup ?? false,
+      })
     }
     if (u.origin === BASE && u.pathname === '/auth/v1/authorize') {
-      const location = `https://github.com/login/oauth/authorize?client_id=${w.clientId ?? 'Iv23liABC'}&state=st-1`
+      // the state stands for the address this sign-in asked to come back to
+      const state = `st-${asked.push(u.searchParams.get('redirect_to') ?? '')}`
+      const location = `https://github.com/login/oauth/authorize?client_id=${w.clientId ?? 'Iv23liABC'}&state=${state}`
       return new Response(null, { status: 302, headers: { location } })
     }
     if (u.origin === BASE && u.pathname === '/auth/v1/callback') {
-      expect(u.searchParams.get('state')).toBe('st-1')
       expect(u.searchParams.get('error')).toBe('access_denied') // the sign-in is cancelled, never completed
-      const location = w.back ?? 'http://127.0.0.1:5555/callback?error=access_denied&n=0123456789abcdef0123456789abcdef#error=access_denied'
+      const to = asked[Number(u.searchParams.get('state')!.slice(3)) - 1]!
+      const helper = to.startsWith('http://127.0.0.1:54555/callback?')
+      const accepted = helper ? w.back === undefined : w.open?.test(to) === true
+      const location = accepted ? `${to}${to.includes('?') ? '&' : '?'}error=access_denied#error=access_denied` : (helper && w.back) || `${SITE}?error=access_denied`
       return new Response(null, { status: 302, headers: { location } })
     }
     if (u.origin === 'https://github.com' && u.pathname === '/login/oauth/authorize') return new Response(w.loginPage ?? LOGIN_PAGE)
@@ -30,7 +53,8 @@ function world(w: World = {}) {
     if (u.origin === 'https://github.com' && u.pathname === '/apps/coffee-break-app') return new Response(w.appPage ?? '<h1>Coffee Break app</h1>')
     throw new Error(`unexpected request: ${url}`)
   }
-  return { calls, run: () => checkSignup(fetchFn, BASE, 'anon') }
+  const join = w.join
+  return { calls, asked, run: () => checkSignup(fetchFn, BASE, 'anon', join ? async () => join : undefined) }
 }
 
 test('appSlug and appName', () => {
@@ -45,9 +69,48 @@ test('a public GitHub App with the callback allowed passes every check', async (
   const checks = await world().run()
   expect(checks.map((c) => [c.name, c.ok])).toEqual([
     ['GitHub provider', true],
+    ['Only GitHub accounts', true],
     ['Helper callback allowed', true],
+    ['Foreign redirects refused', true],
     ['GitHub app open to everyone', true],
   ])
+})
+
+test('another way to get an account (email, anonymous, another provider) fails', async () => {
+  for (const key of ['email', 'anonymous_users', 'phone', 'google']) {
+    const only = (await world({ external: { [key]: true } }).run()).find((c) => c.name === 'Only GitHub accounts')!
+    expect(only.ok).toBe(false)
+    expect(only.detail).toContain(key)
+  }
+})
+
+test('a redirect allow-list that lets a sign-in leave for another host fails, and names the address', async () => {
+  // what `http://127.0.0.1:*/callback*` did until 2026-12-27: the part before @ is only a user name
+  const checks = await world({ open: /^http:\/\/127\.0\.0\.1:[^/]*\/callback/ }).run()
+  const r = checks.find((c) => c.name === 'Foreign redirects refused')!
+  expect(r.ok).toBe(false)
+  expect(r.detail).toContain('@')
+  expect(r.detail).toContain('Redirect URLs')
+  // and the plain case: any address at all
+  expect((await world({ open: /^https:\/\/example\.com\// }).run()).find((c) => c.name === 'Foreign redirects refused')!.ok).toBe(false)
+})
+
+test('every foreign address the check tries is on another host than the helper', async () => {
+  const w = world()
+  await w.run()
+  const foreign = w.asked.filter((a) => !a.startsWith('http://127.0.0.1:54555/callback?'))
+  expect(foreign.length).toBeGreaterThanOrEqual(3)
+  for (const a of foreign) expect(['127.0.0.1', 'localhost', '[::1]']).not.toContain(new URL(a).hostname)
+})
+
+test('public Realtime channels: open fails, private-only passes, no answer is unknown, no probe no line', async () => {
+  const line = async (join?: 'joined' | 'refused' | 'unknown') => (await world({ join }).run()).find((c) => c.name === 'Realtime private only')
+  expect(await line()).toBeUndefined()
+  expect((await line('refused'))!.ok).toBe(true)
+  expect((await line('unknown'))!.ok).toBeNull()
+  const open = (await line('joined'))!
+  expect(open.ok).toBe(false)
+  expect(open.detail).toContain('Allow public access')
 })
 
 test('a private GitHub App fails, and says how to fix it', async () => {
@@ -75,7 +138,9 @@ test('a callback that falls back to the Site URL fails', async () => {
   const cb = checks.find((c) => c.name === 'Helper callback allowed')!
   expect(cb.ok).toBe(false)
   expect(cb.detail).toContain('https://mod.cbreak.dev')
-  expect(cb.detail).toContain('http://127.0.0.1:*/callback*')
+  // the advice must never be the pattern that let sign-ins leave for other hosts
+  expect(cb.detail).not.toContain('127.0.0.1:*')
+  expect(cb.detail).toContain('http://127.0.0.1:[0-9][0-9][0-9][0-9][0-9]/callback*')
 })
 
 test('a disabled provider or closed sign-up fails', async () => {

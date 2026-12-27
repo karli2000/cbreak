@@ -4,13 +4,14 @@
 // fresh private directory is made otherwise.
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 
 export type SocketDir = { dir: string; temporary: boolean }
 
 /** The base directory for `cbreak-<uid>`: the user's runtime dir when there is one, else the temp dir. */
 export function socketBase(env: NodeJS.ProcessEnv, uid: number): string {
-  if (env.XDG_RUNTIME_DIR) return env.XDG_RUNTIME_DIR
+  // absolute only: an empty or relative value would mean the directory the helper was started in
+  if (env.XDG_RUNTIME_DIR && isAbsolute(env.XDG_RUNTIME_DIR)) return env.XDG_RUNTIME_DIR
   const run = `/run/user/${uid}`
   return existsSync(run) ? run : tmpdir()
 }

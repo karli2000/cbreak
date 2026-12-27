@@ -63,17 +63,28 @@ for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) process.on(sig, () =
 const server = startServer(socketPath, ctx)
 emit({ type: 'hello', protocol: PROTOCOL_VERSION, pid: process.pid, socket: socketPath })
 
-/** Refreshes the session if needed; a thrown 'network' means try again next tick. Returns whether a session exists. */
-async function refresh(): Promise<boolean> {
+/**
+ * Refreshes the session if needed; a thrown 'network' means try again next tick. Returns whether a
+ * session exists. With `announce` (the tick), a login that appeared without a route of ours (another
+ * helper signed in, or signed in as someone else) is reported with an `auth` event.
+ */
+let lastUser: string | null = null
+async function refresh(announce = false): Promise<boolean> {
   try {
     const s = await ensureFreshSession(client, store, marginS)
+    const user = s?.user?.id ?? null
+    const changed = !!s && (!ctx.signedIn || (lastUser !== null && user !== lastUser))
     if (!s && ctx.signedIn) emit({ type: 'auth', state: 'signed_out' })
-    if (!s && ctx.room) {
-      // signed out under us: forget the room locally (no session left for leave_room)
+    if (ctx.room && (!s || ctx.room.userId !== user)) {
+      // signed out (or signed in as someone else) under us: forget the room locally (no session
+      // left for leave_room, or not that person's) and tell the mod, so the break ends
       ctx.room.drop()
       ctx.room = null
+      emit({ type: 'room_lost', code: 'not_signed_in' })
     }
     ctx.signedIn = !!s
+    lastUser = user
+    if (changed && announce) await emitAuth(ctx)
     return ctx.signedIn
   } catch (e) {
     if (e instanceof CoffeeError && e.code === 'network') return !!(await peekSession(client))
@@ -104,7 +115,7 @@ async function start() {
 }
 
 const tick = setInterval(() => {
-  refresh()
+  refresh(true)
     .then(async (has) => {
       tickError = null
       if (has) await ctx.room?.heartbeat()

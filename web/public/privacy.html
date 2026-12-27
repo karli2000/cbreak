@@ -47,7 +47,7 @@
 <h2 id="plugin">The plugin on your computer</h2>
 <p>The plugin runs inside Claude Code and listens to its events (a turn starts, a turn ends, you submit a prompt) to know when Claude is busy. Those events never leave your computer. The plugin keeps on your computer:</p>
 <ul>
-  <li>your sign-in session, in <code>~/.config/cbreak/auth.json</code> (readable only by you);</li>
+  <li>your sign-in session, in <code>~/.config/cbreak/auth.json</code> (readable only by you); after <code>/cbreak logout</code> the file holds no session, only a note which ones were ended;</li>
   <li>your cbreak settings (room, timings, colors), in Claude Code's storage for the plugin;</li>
   <li>a message you started but did not send, in memory until Claude Code closes.</li>
 </ul>

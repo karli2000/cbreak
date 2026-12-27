@@ -132,7 +132,9 @@ function spawnHelper($: Engine, onEvent: (e: HelperEvent) => void, onExit: (info
     }
     let stream: Child['stream']
     try {
-      stream = $.process.spawn({ argv })
+      // never in the session's directory (the default): Bun runs the `preload` of a bunfig.toml
+      // and loads the .env it finds in its working directory, i.e. files of whatever repository is open
+      stream = $.process.spawn({ argv, cwd: $.plugin.root })
     } catch {
       return onExit({ code: null, signal: null, stderr: '' })
     }
@@ -160,7 +162,7 @@ async function findHelperArgv($: Engine): Promise<string[] | null> {
 async function bunVersionAt($: Engine, bin: string): Promise<boolean> {
   let probe: HookStream<ProcessSpawnChunk, ProcessSpawnResult>
   try {
-    probe = $.process.spawn({ argv: [bin, '--version'] })
+    probe = $.process.spawn({ argv: [bin, '--version'], cwd: $.plugin.root }) // as for the helper: not the session's directory
   } catch {
     return false
   }
