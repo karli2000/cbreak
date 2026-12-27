@@ -41,7 +41,7 @@ bunx wrangler@4.161.0 pages project create coffeebreak-mod --production-branch m
 bun run site:deploy           # builds, then wrangler pages deploy site/dist --project-name coffeebreak-mod --branch main
 ```
 
-A merge into `main` that changes `site/` (or a file the site imports from outside it) runs `bun run site:deploy` automatically (`.github/workflows/deploy-mod-site.yml`, see [deploy.md](deploy.md#automatic-deploys-github-actions)); the commands above are for a deploy by hand.
+A merge into `main` that changes `site/` (or a file the site imports from outside it) runs its two halves, `bun run site:build` and `bun run site:upload`, automatically (`.github/workflows/deploy-mod-site.yml`, see [deploy.md](deploy.md#automatic-deploys-github-actions)); the commands above are for a deploy by hand.
 
 `site:deploy` always passes `--branch main`, so the upload is the production deployment (https://mod.cbreak.dev, and `https://coffeebreak-mod.pages.dev`) whatever git branch is checked out. Without it, wrangler uses the current git branch, and a branch other than the production branch becomes a preview at `<hash>.coffeebreak-mod.pages.dev`, which is not in the redirect allowlist. wrangler is an exact dev dependency of the root `package.json` (so the lockfile pins its whole tree); bump it there.
 
