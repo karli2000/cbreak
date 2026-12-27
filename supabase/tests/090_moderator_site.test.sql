@@ -38,8 +38,8 @@ select lives_ok($$select public.admin_unban_github_id(4242, 'appeal ok')$$, 'adm
 select tests.logout();
 select is((select count(*)::int from public.banned_github_ids), 0, 'hash row gone');
 select is((select count(*)::int from public.mod_actions where action = 'admin_unban_github_id'), 1, 'one audit row');
-select is((select details->>'github_id_hash' from public.mod_actions where action = 'admin_unban_github_id'),
-  encode(sha256(convert_to('4242', 'UTF8')), 'hex'), 'hash in details');
+select is((select details from public.mod_actions where action = 'admin_unban_github_id'),
+  '{}'::jsonb, 'no hash in details (migration 20261227000200: moderators read this table)');
 select is((select reason from public.mod_actions where action = 'admin_unban_github_id'), 'appeal ok', 'reason logged');
 select tests.login_as(:'adm');
 select throws_ok($$select public.admin_unban_github_id(4242, 'again')$$, 'P0001', 'not_found', 'second call not_found');

@@ -17,7 +17,8 @@ insert into public.reports (reporter_id, target_id, reason, snapshot, status, ha
   (:'u1', :'u2', 'r89',  '{}', 'dismissed', now() - interval '89 days'),
   (:'u1', :'u2', 'r91',  '{}', 'dismissed', now() - interval '91 days'),
   (:'u1', :'u2', 'ropen', '{}', 'open', null);
-update public.reports set created_at = now() - interval '200 days' where reason = 'ropen';
+-- an open report is kept 90 days from its filing (migration 20261227000200; pgTAP 190 has the boundary)
+update public.reports set created_at = now() - interval '89 days' where reason = 'ropen';
 insert into public.mod_actions (actor_id, target_id, action, created_at) values
   (:'adm', :'u1', 'a364', now() - interval '364 days'),
   (:'adm', :'u1', 'a366', now() - interval '366 days');
