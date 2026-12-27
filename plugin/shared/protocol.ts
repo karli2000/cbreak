@@ -20,12 +20,21 @@ export type ChatMessage = {
   role?: Role
 }
 
+/**
+ * A pending GitHub sign-in. `url`: the sign-in page (long). `local`: a short link on the helper's
+ * machine that redirects to it. `remote`: the helper seems to run on another machine than the
+ * person's browser (SSH, a container), so the page after the sign-in may not load there and its
+ * address is pasted back instead (`/login/finish`).
+ */
+export type LoginInfo = { url: string; local?: string; remote?: boolean }
+
 export type JoinInfo = { room: string; instance: number; topic: string; here: number }
 
 export type HelperEvent =
   | { type: 'hello'; protocol: 1; pid: number; socket: string }
   | ({ type: 'auth' } & AuthState)
-  | { type: 'login'; url: string }
+  /** A sign-in started: see `LoginInfo`. */
+  | ({ type: 'login' } & LoginInfo)
   | ({ type: 'joined' } & JoinInfo)
   | { type: 'backlog'; messages: ChatMessage[] }
   | ({ type: 'message' } & ChatMessage)
@@ -42,7 +51,10 @@ export type HelperEvent =
 export type Api = {
   '/ping': { req: {}; res: {} }
   '/status': { req: {}; res: { auth: AuthState; room: JoinInfo | null } }
-  '/login': { req: {}; res: { url: string } }
+  /** Starts a sign-in, or returns the pending one (and opens the browser again). */
+  '/login': { req: {}; res: LoginInfo }
+  /** `url`: the address of the page GitHub sent the browser to, pasted by the person. */
+  '/login/finish': { req: { url: string }; res: {} }
   '/logout': { req: {}; res: {} }
   '/delete-account': { req: {}; res: {} }
   '/nickname/check': { req: { nick: string }; res: { available: boolean } }

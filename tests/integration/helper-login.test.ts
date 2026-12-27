@@ -59,3 +59,44 @@ test("a stray /callback request does not end a pending login", async () => {
   const again = await h.call("/login");
   expect(again.ok && again.data.url).toBe(res.data.url);
 });
+
+// ---- 0.3.11: short local link, paste-back, remote sessions ----
+
+test("login answers with a short local link that redirects to GitHub's page", async () => {
+  const h = await startHelper({ env: { CBREAK_REMOTE: "0" } });
+  const res = await h.call("/login");
+  if (!res.ok) throw new Error(JSON.stringify(res));
+  expect(res.data.remote).toBe(false);
+  expect(res.data.local).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/go\/[0-9a-f]{10}$/);
+  const go = await fetch(res.data.local!, { redirect: "manual" });
+  expect(go.status).toBe(302);
+  expect(go.headers.get("location")).toBe(res.data.url);
+  const ev = await h.waitFor("login");
+  expect(ev).toMatchObject({ url: res.data.url, local: res.data.local, remote: false });
+});
+
+test("a remote helper says so", async () => {
+  const h = await startHelper({ env: { CBREAK_REMOTE: "1" } });
+  const res = await h.call("/login");
+  expect(res.ok && res.data.remote).toBe(true);
+});
+
+test("pasting the callback address: refused unless it is this login's, an error ends the login", async () => {
+  const h = await startHelper();
+  // no login started yet
+  expect(await h.call("/login/finish", { url: "http://127.0.0.1:1/callback?n=0&code=x" })).toMatchObject({ ok: false, code: "login_expired" });
+  const res = await h.call("/login");
+  if (!res.ok) throw new Error(JSON.stringify(res));
+  const redirect = new URL(res.data.url).searchParams.get("redirect_to")!;
+  expect(await h.call("/login/finish", { url: "nonsense" })).toMatchObject({ ok: false, code: "login_link_invalid" });
+  expect(await h.call("/login/finish", { url: res.data.url })).toMatchObject({ ok: false, code: "login_link_invalid" });
+  // a code GitHub never issued does not exchange; the login stays pending
+  expect(await h.call("/login/finish", { url: `${redirect}&code=bogus` })).toMatchObject({ ok: false, code: "login_code_rejected" });
+  const again = await h.call("/login");
+  expect(again.ok && again.data.url).toBe(res.data.url);
+  // the address of an error page ends it, reported as the usual event
+  expect(await h.call("/login/finish", { url: `${redirect}&error=access_denied` })).toEqual({ ok: true, data: {} });
+  const err = await h.waitFor("error", (e) => e.code === "login_failed");
+  expect(err.code).toBe("login_failed");
+  expect(await h.call("/login/finish", { url: `${redirect}&code=x` })).toMatchObject({ ok: false, code: "login_expired" });
+});

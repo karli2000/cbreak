@@ -18,6 +18,7 @@
     "site:deploy": "bun run site:build && wrangler pages deploy site/dist --project-name coffeebreak-mod --branch main",
     "emoji:gen": "bun scripts/gen-emoji.ts",
     "brand:png": "bun scripts/render-brand.ts",
+    "check:signup": "bun scripts/check-signup.ts",
     "web:deploy": "wrangler pages deploy public --cwd web --project-name cbreak-web --branch main"
   },
   "devDependencies": {

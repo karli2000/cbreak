@@ -27,8 +27,20 @@ export const COPY = {
   reconnected: 'Reconnected.',
   helperGone: 'cbreak stopped unexpectedly. It will try again on your next task.',
   setupHint: '☕ Run /cbreak setup to chat with other people while Claude works.',
-  signin: 'Sign in with GitHub to join cbreak. Press Enter to open GitHub.',
-  loginUrl: (url: string) => `If the browser doesn't open, visit: ${url}`,
+  signin: 'Sign in with GitHub to join cbreak. Press Enter to open GitHub in your browser.',
+  loginOpened: 'GitHub is opening in your browser. Sign in there, then come back here.',
+  loginAgain: 'Opened GitHub again.',
+  /** Followed by the short local link (or, from an older helper, the labelled sign-in link). */
+  loginLink: 'Nothing opened? Go to ',
+  loginLinkLabel: 'the GitHub sign-in page',
+  loginRemote:
+    'This looks like a remote machine. Open the sign-in link in the browser on your own computer: click it, or press ↓ then Enter to copy it.',
+  loginPaste:
+    "After you sign in, that page may not load. Then copy its address from the browser's address bar, paste it here and press Enter.",
+  remoteLink: 'Sign-in link: ',
+  copyLink: 'Copy sign-in link',
+  linkCopied: 'Sign-in link copied. Paste it into your browser.',
+  copyFailed: (url: string) => `Couldn't copy the link. Here it is: ${url}`,
   pickNick: 'Pick a nickname (3–20 characters: a–z, 0–9, _ and -). Others only see this name.',
   available: (nick: string) => `✓ ${nick} is available`,
   taken: (nick: string) => `✗ ${nick} is taken`,
@@ -44,7 +56,14 @@ export const COPY = {
   setupTitle: '☕ cbreak setup',
   setupOpening: '☕ Opening the cbreak setup…',
   setupRunning: '☕ Finish the setup in the cbreak pane first.',
-  setupPlaceholder: { signin: 'press Enter to sign in', nick: 'nickname', rules: 'type yes to accept', done: 'press Enter to close' },
+  setupPlaceholder: {
+    signin: 'press Enter to sign in',
+    waiting: 'press Enter to open GitHub again',
+    paste: 'paste the page address here',
+    nick: 'nickname',
+    rules: 'type yes to accept',
+    done: 'press Enter to close',
+  },
   setupGone: 'cbreak stopped unexpectedly. Run /cbreak setup to try again.',
   helperUnavailable: "Couldn't start cbreak. Try again in a moment.",
   needsBun: 'cbreak needs Bun. Install it with: curl -fsSL https://bun.sh/install | bash — then restart Claude Code.',
@@ -102,7 +121,11 @@ export function errorText(code: string, ctx?: { mutedUntil?: string | null }): s
     case 'not_signed_in': return 'Not signed in. Run /cbreak setup.'
     case 'network': return "Can't reach cbreak, retrying…"
     case 'realtime_unavailable': return COPY.full
-    case 'login_failed': return 'GitHub sign-in failed. Run /cbreak setup to try again.'
+    case 'login_failed': return "The GitHub sign-in didn't finish. Press Enter to try again."
+    case 'login_expired': return 'That sign-in has expired. Press Enter to start again.'
+    case 'login_link_invalid':
+      return "That's not the address of the page GitHub sent you to. Sign in first, then copy it from the browser's address bar."
+    case 'login_code_rejected': return "That address didn't work (it can be used once). Press Enter to start again."
     case 'no_bun': return COPY.needsBun
     default: return `Something went wrong (${code}).`
   }

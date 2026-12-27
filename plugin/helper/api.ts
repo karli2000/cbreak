@@ -1,7 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { Api, ApiPath, HelperEvent } from '../shared/protocol'
+import type { Api, ApiPath, HelperEvent, LoginInfo } from '../shared/protocol'
 import { AuthStore, authState, ensureFreshSession, peekSession } from './auth'
-import { openBrowser, startLogin } from './login'
+import { existsSync } from 'node:fs'
+import { isRemote, openBrowser, startLogin, type Login } from './login'
 import { NicknameCache, RoomSession } from './room'
 import { CoffeeError, codeOf, rpc } from './rpc'
 
@@ -20,15 +21,17 @@ export type Ctx = {
   signedIn: boolean
   /** Random per helper process; sent with every join_room, heartbeat and leave_room. */
   sessionId: string
-  /** The login in flight, if any; a second /login returns its URL. */
-  login?: Promise<{ url: string }> | null
+  /** The login in flight, if any; a second /login returns it. */
+  login?: Promise<PendingLogin> | null
 }
+
+type PendingLogin = { info: LoginInfo; finish: Login['finish']; openedAt: number }
 
 type Handler<P extends ApiPath> = (ctx: Ctx, req: Api[P]['req']) => Promise<Api[P]['res']>
 export type Routes = { [P in ApiPath]?: Handler<P> }
 
 /** Routes that work without a session. */
-export const SIGNED_OUT_OK: ReadonlySet<string> = new Set(['/ping', '/status', '/login'])
+export const SIGNED_OUT_OK: ReadonlySet<string> = new Set(['/ping', '/status', '/login', '/login/finish'])
 
 /** Calls the github-age Edge Function once; failures are ignored (email test users get 400). */
 export async function fetchGithubAge(client: SupabaseClient): Promise<void> {
@@ -48,14 +51,29 @@ export async function fetchGithubAgeIfNeeded(client: SupabaseClient): Promise<vo
 const LOGIN_TIMEOUT_MS = 5 * 60_000
 const LOGIN_KEEPALIVE_MS = 10_000
 
-/** Starts a login (or returns the pending one). The helper stays alive until it settles. */
-function beginLogin(ctx: Ctx): Promise<{ url: string }> {
+/** A repeated /login opens the browser again, but not for calls that arrive together. */
+const REOPEN_AFTER_MS = 1500
+
+/**
+ * Starts a login, or returns the pending one and opens its page in the browser again (the person
+ * pressed Enter once more). The helper stays alive until it settles.
+ */
+function beginLogin(ctx: Ctx): Promise<PendingLogin> {
   // the promise is stored before any await, so concurrent /login calls share one flow
-  if (ctx.login) return ctx.login
-  const pending: Promise<{ url: string }> = (async () => {
-    const { url, done } = await startLogin(ctx.client, { open: openBrowser, timeoutMs: LOGIN_TIMEOUT_MS })
+  if (ctx.login) {
+    return ctx.login.then((l) => {
+      if (Date.now() - l.openedAt >= REOPEN_AFTER_MS) {
+        l.openedAt = Date.now()
+        openBrowser(l.info.url)
+      }
+      return l
+    })
+  }
+  const pending: Promise<PendingLogin> = (async () => {
+    const { url, local, done, finish } = await startLogin(ctx.client, { open: openBrowser, timeoutMs: LOGIN_TIMEOUT_MS })
+    const info: LoginInfo = { url, local, remote: isRemote(process.env, existsSync) }
     const keepAlive = setInterval(() => ctx.touch(), LOGIN_KEEPALIVE_MS)
-    ctx.emit({ type: 'login', url })
+    ctx.emit({ type: 'login', ...info })
     done
       .then(async (session) => {
         await ctx.store.write(session)
@@ -69,13 +87,30 @@ function beginLogin(ctx: Ctx): Promise<{ url: string }> {
         ctx.touch()
         if (ctx.login === pending) ctx.login = null
       })
-    return { url }
+    return { info, finish, openedAt: Date.now() }
   })()
   ctx.login = pending
   pending.catch(() => {
     if (ctx.login === pending) ctx.login = null
   })
   return pending
+}
+
+/**
+ * The pasted address of the page after the sign-in. Signed in, or an error the address itself
+ * carries: `{}` (the `auth` or `error login_failed` event says which). Anything else is refused.
+ */
+async function finishLogin(ctx: Ctx, pasted: unknown): Promise<{}> {
+  const login = await ctx.login?.catch(() => null)
+  if (!login) throw new CoffeeError('login_expired')
+  switch (await login.finish(typeof pasted === 'string' ? pasted : '')) {
+    case 'invalid':
+      throw new CoffeeError('login_link_invalid')
+    case 'rejected':
+      throw new CoffeeError('login_code_rejected')
+    default:
+      return {}
+  }
 }
 
 /** Emits the current auth state; a transient failure is reported as an error event instead. */
@@ -115,7 +150,8 @@ async function roomOf(ctx: Ctx): Promise<RoomSession> {
 export const routes: Routes = {
   '/ping': async () => ({}),
   '/status': async (ctx) => ({ auth: await authState(ctx.client), room: ctx.room?.current() ?? null }),
-  '/login': async (ctx) => ({ url: (await beginLogin(ctx)).url }),
+  '/login': async (ctx) => (await beginLogin(ctx)).info,
+  '/login/finish': (ctx, { url }) => finishLogin(ctx, url),
   '/nickname/check': async (ctx, { nick }) => ({
     available: await rpc<boolean>(ctx.client, 'nickname_available', { nick }),
   }),

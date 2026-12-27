@@ -1,6 +1,6 @@
 // Draws the cbreak pane from the Controller's PaneView. Pure: no `$`, no writes (a render hook may
 // not write while drawing). The element constructors come from `$.ui.resolve(e)` in register.ts.
-import type { BoxProps, ButtonProps, ElementConstructor, InputProps, RenderElement, TextProps } from 'claude-code'
+import type { BoxProps, ButtonProps, ElementConstructor, InputProps, LinkProps, RenderElement, TextProps } from 'claude-code'
 import type { EmojiSuggestion } from './lib/emoji.ts'
 import type { Line, PaneView } from './lib/port.ts'
 
@@ -9,13 +9,18 @@ export type PaneElements = {
   Text: ElementConstructor<TextProps>
   Input: ElementConstructor<InputProps>
   Button: ElementConstructor<ButtonProps>
+  /** Absent on a Claude Code build without `Link`: the link is then drawn as plain text. */
+  Link?: ElementConstructor<LinkProps>
 }
 
-/** `pick`: an emoji row was pressed (Enter on it, or a click), by its name. */
-export type PaneHandlers = { input(v: string): void; submit(v: string): void; pick(name: string): void }
+/** `pick`: an emoji row was pressed (Enter on it, or a click), by its name. `copy`: the setup's copy button. */
+export type PaneHandlers = { input(v: string): void; submit(v: string): void; pick(name: string): void; copy(): void }
 
 /** The chat input's key: register.ts hands the focus back to it after an emoji row was picked. */
 export const SAY_KEY = 'say'
+/** The setup input's key: the focus goes back to it after the copy button was pressed. */
+export const SETUP_KEY = 'setup'
+export const COPY_KEY = 'copy-link'
 export const emojiKey = (name: string) => `emoji:${name}`
 
 
@@ -33,12 +38,27 @@ export function renderPane(view: PaneView, els: PaneElements, on: PaneHandlers, 
   const linesBox = (children: RenderElement[]) =>
     Box({ flexDirection: 'column', flexGrow: 1, justifyContent: 'flex-end', children })
   if (view.mode === 'setup') {
+    const { Button, Link } = els
+    const lines = view.lines.map((l) => Text({ ...fg, children: l }))
+    // the pending sign-in: a real link (clickable, also where the row wraps), right above the input
+    const link = view.link
+    if (link) {
+      const target = Link
+        ? Link({ href: link.href, ...(link.label ? { label: link.label } : {}) })
+        : link.label ? `${link.label}: ${link.href}` : link.href
+      lines.push(Text({ ...fg, children: [link.text, target] }))
+    }
     return Box({
       flexDirection: 'column',
       ...fill,
       children: [
-        linesBox(view.lines.map((l) => Text({ ...fg, children: l }))),
-        Input({ key: 'setup', placeholder: view.placeholder, value: view.draft, onInput: on.input, onSubmit: on.submit }),
+        linesBox(lines),
+        // autoFocus: when the pane takes the keyboard the cursor lands in the field; without it the
+        // ring starts on nothing and Enter ("Press Enter to open GitHub") or typed text goes nowhere
+        Input({ key: SETUP_KEY, placeholder: view.placeholder, value: view.draft, autoFocus: true, onInput: on.input, onSubmit: on.submit }),
+        // Below the input, as the emoji rows: the focus ring follows positions in the draw order, so
+        // a button appearing above the input would take the ring off it. Down (or Tab) reaches it.
+        ...(view.copyLabel ? [Button({ key: COPY_KEY, label: view.copyLabel, onPress: () => on.copy() })] : []),
       ],
     })
   }

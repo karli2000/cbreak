@@ -221,6 +221,11 @@ export class Controller {
     if (!value.trim()) this.checkGrace()
   }
 
+  /** The setup's copy button was pressed (register.ts hands the focus back to the input). */
+  copyLoginLink(): Promise<void> {
+    return this.setup.copyLink()
+  }
+
   /** An emoji row was picked (Enter or a click): its emoji replaces the `:token` (register.ts refocuses the input). */
   pickSuggestion(name: string): void {
     const s = this.suggestions().find((x) => x.name === name)
@@ -671,7 +676,7 @@ export class Controller {
         return
       }
       case 'login':
-        this.setup.onLogin(e.url)
+        this.setup.onLogin({ url: e.url, local: e.local, remote: e.remote })
         return
       case 'joined': {
         const prev = this.join
