@@ -3,7 +3,7 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { createClient } from "@supabase/supabase-js";
 import * as api from "../../site/src/api";
-import { adminClient, bareUser, otherRoom, setup, teardown, testRoom, userClient, type TestUser } from "./_env";
+import { adminClient, bareUser, env, githubIdentity, hasDb, otherRoom, setup, teardown, testRoom, untrack, userClient, type TestUser } from "./_env";
 
 setDefaultTimeout(20_000);
 
@@ -129,6 +129,90 @@ test("ban, listBanned, unban", async () => {
   expect(await code(api.unban(mod, b.userId, "no"))).toBe("forbidden");
   await api.unban(admin, b.userId, "ok");
   expect((await api.listBanned(mod)).some((x) => x.id === b.userId)).toBe(false);
+});
+
+test("listReports pages with before and skips no report sharing a created_at", async () => {
+  const mod = await userClient("lp_mod", "moderator");
+  const b = await aged("lp_b");
+  const mid = await say(b, "paged body");
+  const ids: number[] = [];
+  for (const n of ["lp_r1", "lp_r2", "lp_r3"]) {
+    const r = await userClient(n);
+    await inRoom(r);
+    const { data } = await check(r.rpc("report_user", { target_nickname: b.nickname, message_id: mid, reason: n }), "report");
+    ids.push(Number(data));
+  }
+  // The three newest of the whole table, the two newer ones at the same instant (service role). A date far
+  // ahead and later on every run, so reports left by another run can never sit in front of them.
+  const at = new Date(Date.now() + 100 * 365 * 86_400_000).toISOString().slice(0, 19);
+  const ts = `${at}.123456+00:00`;
+  try {
+    await check(adminClient().from("reports").update({ created_at: ts }).in("id", [ids[1]!, ids[2]!]), "tie");
+    await check(adminClient().from("reports").update({ created_at: `${at}.123455+00:00` }).eq("id", ids[0]!), "older");
+    const cursor = (r: api.Report) => ({ created_at: r.created_at, id: r.id });
+    const p1 = await api.listReports(mod, "open", undefined, 1);
+    const p2 = await api.listReports(mod, "open", cursor(p1[0]!), 1);
+    const p3 = await api.listReports(mod, "open", cursor(p2[0]!), 1);
+    expect([p1, p2, p3].map((p) => p[0]!.id)).toEqual([ids[2]!, ids[1]!, ids[0]!]);
+    expect(p1[0]!.created_at).toContain(".123456");
+    // two at a time: the second page starts right after the tie, with nothing twice
+    const q1 = await api.listReports(mod, "open", undefined, 2);
+    const q2 = await api.listReports(mod, "open", cursor(q1[1]!), 2);
+    expect(q1.map((r) => r.id)).toEqual([ids[2]!, ids[1]!]);
+    expect(q2[0]!.id).toBe(ids[0]!);
+    expect(q2.some((r) => ids.slice(1).includes(r.id))).toBe(false);
+    // the cursor keeps the status filter
+    await api.resolveReport(mod, ids[0]!, "dismissed");
+    expect((await api.listReports(mod, "open", cursor(q1[1]!), 2)).some((r) => r.id === ids[0]!)).toBe(false);
+    expect((await api.listReports(mod, "dismissed", cursor(q1[1]!), 2))[0]!.id).toBe(ids[0]!);
+  } finally {
+    // reports outlive their users (the ids become null), and these would head every queue for a century
+    await check(adminClient().from("reports").delete().in("id", ids), "delete the future reports");
+  }
+});
+
+test.skipIf(!hasDb())("banDeleted bans the GitHub account behind a report once the account has deleted itself", async () => {
+  const mod = await userClient("bd_mod", "moderator");
+  const a = await userClient("bd_a");
+  const b = await aged("bd_b");
+  const mid = await say(b, "then I leave");
+  await inRoom(a);
+  const { data: rid } = await check(a.rpc("report_user", { target_nickname: b.nickname, message_id: mid, reason: "runs" }), "report");
+  const reportId = Number(rid);
+  const { data: prof } = await check(adminClient().from("profiles").select("github_id").eq("id", b.userId).single(), "github id");
+  const ghId = Number((prof as { github_id: number }).github_id);
+  const { SQL } = await import("bun");
+  const sql = new SQL(env().dbUrl!);
+  try {
+    // while the account exists the report has a target and this path is closed
+    expect(await code(api.banDeleted(mod, reportId, "too early"))).toBe("not_found");
+
+    await check(b.rpc("delete_my_account"), "delete_my_account");
+    untrack(b);
+    const open = await api.listReports(mod, "open");
+    expect(open.find((r) => r.id === reportId)!.target_id).toBeNull();
+
+    expect(await code(api.banDeleted(a, reportId, "not staff"))).toBe("forbidden");
+    expect(await code(api.banDeleted(mod, 2_000_000_000, "no such report"))).toBe("not_found");
+    await api.banDeleted(mod, reportId, "ran from the report");
+
+    const logged = await api.listActions(mod, { action: "mod_ban_deleted", actorId: mod.userId });
+    expect(logged.length).toBe(1);
+    expect(logged[0]!.target_id).toBe(b.userId);
+    expect(logged[0]!.reason).toBe("ran from the report");
+    expect(logged[0]!.details).toEqual({ report_id: reportId, nickname: b.nickname });
+
+    // the same GitHub account signs up again: refused
+    const back = await bareUser();
+    await githubIdentity(back.userId, ghId);
+    const claim = await back.rpc("claim_nickname", { nick: b.nickname });
+    expect(claim.error?.message).toBe("banned");
+  } finally {
+    // the ban and the 30-day memory are keyed by the made-up GitHub id, not by a user: teardown would leave them
+    await sql`delete from public.banned_github_ids where github_id_hash = private.github_hash(${ghId}::bigint)`;
+    await sql`delete from private.account_memory where github_id_hash = private.github_hash(${ghId}::bigint)`;
+    await sql.close();
+  }
 });
 
 test("listActions filters by action and pages with before", async () => {

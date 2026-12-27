@@ -51,6 +51,8 @@ export type UserLookup = {
   reports_against: Omit<Report, 'target_id' | 'room' | 'instance'>[]
   actions_against: Omit<ModAction, 'target_id'>[]
 }
+/** Where a page ended: the `created_at` and `id` of its last row. */
+export type Cursor = { created_at: string; id: number }
 export type ChatMessage = { id: number; user_id: string | null; nickname: string; body: string; created_at: string }
 export type Room = { slug: string; title: string; kind: string; lang: string | null; is_open: boolean }
 
@@ -94,10 +96,17 @@ export async function me(c: SupabaseClient): Promise<Me | null> {
   }
 }
 
-export async function listReports(c: SupabaseClient, status: Report['status'], limit = 100): Promise<Report[]> {
-  return run<Report[]>(
-    c.from('reports').select('*').eq('status', status).order('created_at', { ascending: false }).order('id', { ascending: false }).limit(limit),
-  )
+/** A keyset cursor as a PostgREST filter: rows strictly older, or the same timestamp with a smaller id. */
+function olderThan(before: Cursor): string {
+  const ts = `"${before.created_at.replace(/["\\]/g, '')}"`
+  return `created_at.lt.${ts},and(created_at.eq.${ts},id.lt.${Number(before.id)})`
+}
+
+/** Newest first, `limit` at a time; `before` = the last report of the page before (the server returns at most 1000 rows). */
+export async function listReports(c: SupabaseClient, status: Report['status'], before?: Cursor, limit = 50): Promise<Report[]> {
+  let q = c.from('reports').select('*').eq('status', status)
+  if (before) q = q.or(olderThan(before))
+  return run<Report[]>(q.order('created_at', { ascending: false }).order('id', { ascending: false }).limit(limit))
 }
 
 export async function resolveReport(c: SupabaseClient, id: number, status: 'dismissed' | 'actioned'): Promise<void> {
@@ -120,6 +129,11 @@ export async function ban(c: SupabaseClient, userId: string, reason: string): Pr
   await run(c.rpc('mod_ban', { target: userId, reason }))
 }
 
+/** Bans the GitHub account behind a report whose account deleted itself (30 days at most; `not_found` after that or once it is back). */
+export async function banDeleted(c: SupabaseClient, reportId: number, reason: string): Promise<void> {
+  await run(c.rpc('mod_ban_deleted', { report_id: reportId, reason }))
+}
+
 export async function unban(c: SupabaseClient, userId: string, reason: string): Promise<void> {
   await run(c.rpc('admin_unban', { target: userId, reason }))
 }
@@ -140,18 +154,14 @@ export async function unbanGithubId(c: SupabaseClient, githubId: number, reason:
 
 export async function listActions(
   c: SupabaseClient,
-  f: { action?: string; actorId?: string; targetId?: string; before?: { created_at: string; id: number } },
+  f: { action?: string; actorId?: string; targetId?: string; before?: Cursor },
   limit = 50,
 ): Promise<ModAction[]> {
   let q = c.from('mod_actions').select('*')
   if (f.action) q = q.eq('action', f.action)
   if (f.actorId) q = q.eq('actor_id', f.actorId)
   if (f.targetId) q = q.eq('target_id', f.targetId)
-  if (f.before) {
-    // Keyset cursor: rows strictly older, or same timestamp with a smaller id.
-    const ts = `"${f.before.created_at.replace(/["\\]/g, '')}"`
-    q = q.or(`created_at.lt.${ts},and(created_at.eq.${ts},id.lt.${Number(f.before.id)})`)
-  }
+  if (f.before) q = q.or(olderThan(f.before))
   return run<ModAction[]>(q.order('created_at', { ascending: false }).order('id', { ascending: false }).limit(limit))
 }
 
@@ -239,6 +249,7 @@ const fns = {
   mute,
   unmute,
   ban,
+  banDeleted,
   unban,
   lookupUser,
   listBanned,

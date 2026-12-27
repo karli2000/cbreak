@@ -8,6 +8,7 @@ export const ACTIONS = [
   'mod_mute',
   'mod_unmute',
   'mod_ban',
+  'mod_ban_deleted',
   'mod_resolve_report',
   'admin_unban',
   'admin_set_role',

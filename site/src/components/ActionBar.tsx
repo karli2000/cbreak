@@ -1,12 +1,12 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { ApiError, type Bound } from '../api.ts'
 import { useOnAuthError } from '../auth.tsx'
 import { COPY, errorText } from '../copy.ts'
+import { useConfirm } from './confirm.ts'
+
+export { ARM_MS } from './confirm.ts'
 
 type Action = 'delete' | 'mute' | 'ban' | 'unmute' | 'unban'
-const CONFIRM_MS = 5000
-/** Clicks this soon after arming are ignored: a double-click on Ban must not count as Confirm ban. */
-export const ARM_MS = 500
 
 export function ActionBar({
   target,
@@ -26,17 +26,13 @@ export function ActionBar({
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [confirming, setConfirming] = useState(false)
+  const confirm = useConfirm()
   const running = useRef(false)
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  const armedAt = useRef(0)
-  useEffect(() => () => clearTimeout(timer.current), [])
 
   async function run(f: () => Promise<void>, notFound?: string) {
     if (running.current) return
     running.current = true
-    clearTimeout(timer.current)
-    setConfirming(false)
+    confirm.reset()
     setBusy(true)
     setError(null)
     try {
@@ -68,17 +64,8 @@ export function ActionBar({
   )
   const onBan = () => {
     if (!needReason()) return
-    if (!confirming) {
-      setConfirming(true)
-      armedAt.current = Date.now()
-      clearTimeout(timer.current)
-      timer.current = setTimeout(() => setConfirming(false), CONFIRM_MS)
-      return
-    }
-    if (Date.now() - armedAt.current < ARM_MS) return // the same button in the same place
-    clearTimeout(timer.current)
-    setConfirming(false)
-    void run(() => api.ban(target.userId, trimmed))
+    setError(null)
+    if (confirm.press()) void run(() => api.ban(target.userId, trimmed))
   }
 
   return (
@@ -99,7 +86,7 @@ export function ActionBar({
         )}
         {has('ban') && (
           <button type="button" disabled={busy} onClick={onBan}>
-            {confirming ? 'Confirm ban' : 'Ban'}
+            {confirm.confirming ? 'Confirm ban' : 'Ban'}
           </button>
         )}
         {has('unban') && (

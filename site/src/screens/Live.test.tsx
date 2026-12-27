@@ -67,6 +67,17 @@ describe('Live', () => {
     expect(screen.getByText('body 3')).toBeTruthy()
   })
 
+  test('a line is two columns: who, and the text in a column of its own, with the menu button after it', async () => {
+    setup()
+    await pick('lobby · 1 — 7 here')
+    const body = await screen.findByText('body 1')
+    expect(body.className).toContain('msg-body')
+    const row = body.parentElement!
+    expect(row.className).toBe('msg-row')
+    expect([...row.children].map((c) => c.className || c.tagName)).toEqual(['msg-who', 'msg-body snap-body', 'BUTTON'])
+    expect(row.firstElementChild!.textContent).toBe('nick1:')
+  })
+
   test('deleted removes the line', async () => {
     const api = setup()
     await pick('lobby · 1 — 7 here')

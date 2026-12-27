@@ -1,11 +1,13 @@
 import { describe, expect, test } from 'bun:test'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { AuthProvider } from '../auth.tsx'
 import { ApiError, type ModAction, type Role } from '../api.ts'
 import { errorText } from '../copy.ts'
 import { fakeApi } from '../fake-api.ts'
-import { Audit } from './Audit.tsx'
+import { ACTIONS, Audit } from './Audit.tsx'
 
 const client = {
   auth: {
@@ -45,6 +47,27 @@ function setup(over: Parameters<typeof fakeApi>[0] = {}, role: Role = 'moderator
 }
 
 describe('audit', () => {
+  test('the action filter offers every action the backend logs', async () => {
+    const dir = join(import.meta.dir, '../../../supabase/migrations')
+    const sql = readdirSync(dir).map((f) => readFileSync(join(dir, f), 'utf8')).join('\n')
+    // through private.log_action(target, 'name', …), or by a direct insert whose third value is the name (auto_mute)
+    const logged = new Set([
+      ...[...sql.matchAll(/log_action\([^,]+,\s*'([a-z_]+)'/g)].map((m) => m[1]!),
+      ...[...sql.matchAll(/insert into public\.mod_actions\s*\(actor_id, target_id, action[^)]*\)\s*values\s*\([^,]+,[^,]+,\s*'([a-z_]+)'/g)].map((m) => m[1]!),
+    ])
+    for (const name of ['mod_ban_deleted', 'auto_mute']) expect(logged.has(name)).toBe(true)
+    // every insert into the table is one of the two: a literal name, or log_action passing its argument `act` on
+    const inserts = [...sql.matchAll(/insert into public\.mod_actions[^;]*?values\s*\((.*)/g)].map((m) => m[1]!.replace('auth.uid()', 'uid'))
+    expect(inserts.length).toBeGreaterThan(1)
+    for (const v of inserts) expect(v).toMatch(/^[^,]+,[^,]+, ('[a-z_]+'|act),/)
+    // the invite gate is gone (migration 20261114000100); its old rows show under All
+    for (const gone of ['admin_add_invite', 'admin_remove_invite', 'admin_set_invite_only']) logged.delete(gone)
+    expect([...ACTIONS].sort()).toEqual([...logged].sort())
+    setup()
+    const select = (await screen.findByLabelText('Action')) as HTMLSelectElement
+    expect([...select.options].map((o) => o.value)).toEqual(['', ...ACTIONS])
+  })
+
   test('audit shows system for a null actor', async () => {
     setup({ listActions: async () => [row(3, { actor_id: null, action: 'auto_mute', reason: null, details: { report_ids: [1, 2, 3] } })] })
     expect(await screen.findByText('system')).toBeTruthy()

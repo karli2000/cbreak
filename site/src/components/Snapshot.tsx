@@ -1,6 +1,6 @@
-import { nickColor } from '../../../plugin/hooks/lib/format.ts'
 import type { Report } from '../api.ts'
 import { COPY } from '../copy.ts'
+import { MessageRow } from './MessageRow.tsx'
 
 /** Chat context of a report. All user content is plain text children. */
 export function Snapshot({ snapshot, highlightId }: { snapshot: Report['snapshot']; highlightId: number | null }) {
@@ -11,13 +11,7 @@ export function Snapshot({ snapshot, highlightId }: { snapshot: Report['snapshot
       <ul className="snap-lines">
         {lines.map((l) => (
           <li key={l.id} className={l.id === highlightId ? 'snap-line snap-hl' : 'snap-line'} aria-current={l.id === highlightId ? 'true' : undefined}>
-            <time className="muted" dateTime={l.created_at}>
-              {new Date(l.created_at).toLocaleTimeString()}
-            </time>{' '}
-            <strong style={{ color: nickColor(l.nickname) }}>{l.nickname}</strong>
-            {': '}
-            <span className="snap-body">{l.body}</span>
-            {l.deleted && <span className="muted"> (deleted)</span>}
+            <MessageRow nickname={l.nickname} body={l.body} time={l.created_at} deleted={l.deleted === true} />
           </li>
         ))}
       </ul>

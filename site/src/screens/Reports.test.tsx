@@ -1,5 +1,5 @@
 import { describe, expect, jest, test } from 'bun:test'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { AuthProvider } from '../auth.tsx'
 import { ARM_MS } from '../components/ActionBar.tsx'
@@ -138,6 +138,29 @@ describe('reports', () => {
     expect(api.calls.find((c) => c.name === 'ban')!.args).toEqual(['t1', 'scam'])
   })
 
+  test('another action disarms an armed ban', async () => {
+    const api = setup({ mute: async () => {}, ban: async () => {} })
+    await screen.findByText('spam links')
+    fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'scam' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Ban' }))
+    expect(screen.getByRole('button', { name: 'Confirm ban' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Mute 10m' }))
+    await waitFor(() => expect(names(api)).toContain('mute'))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Confirm ban' }) === null).toBe(true))
+    expect(names(api)).not.toContain('ban')
+  })
+
+  test('arming the ban takes the reason-required line away', async () => {
+    setup({ ban: async () => {} })
+    await screen.findByText('spam links')
+    fireEvent.click(screen.getByRole('button', { name: 'Ban' }))
+    expect(await screen.findByText(COPY.reasonRequired)).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'scam' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Ban' }))
+    expect(screen.getByRole('button', { name: 'Confirm ban' })).toBeTruthy()
+    expect(screen.queryByText(COPY.reasonRequired)).toBeNull()
+  })
+
   test('buttons are disabled while a call runs', async () => {
     let release: () => void = () => {}
     const api = setup({ mute: () => new Promise<void>((r) => (release = r)) })
@@ -206,12 +229,78 @@ describe('reports', () => {
     expect((screen.getByRole('button', { name: 'Mark actioned' }) as HTMLButtonElement).disabled).toBe(false)
   })
 
-  test('a report with a deleted target has no ActionBar but resolves', async () => {
+  test('a report with a deleted target offers only the ban of the deleted account, and resolves', async () => {
     const api = setup({ resolveReport: async () => {} }, [report({ target_id: null, message_id: null })])
     await screen.findByText('spam links')
-    expect(screen.queryByLabelText('Reason')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Ban deleted account' })).toBeTruthy()
+    expect(screen.getByText(COPY.banDeletedHint)).toBeTruthy()
+    for (const name of ['Delete message', 'Mute 10m', 'Mute 1h', 'Mute 24h', 'Ban']) expect(screen.queryByRole('button', { name })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Mark actioned' }))
     await waitFor(() => expect(names(api)).toContain('resolveReport'))
+  })
+
+  test('a deleted target shows the nickname stored with the reported message', async () => {
+    setup({}, [report({ target_id: null })])
+    expect(await screen.findByText('lena → deleted user (was troll)')).toBeTruthy()
+  })
+
+  test('ban deleted account: needs a reason and a second click, sends the report id, then says so', async () => {
+    const api = setup({ banDeleted: async () => {} }, [report({ target_id: null })])
+    await screen.findByText('spam links')
+    fireEvent.click(screen.getByRole('button', { name: 'Ban deleted account' }))
+    expect(await screen.findByText(COPY.reasonRequired)).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Reason'), { target: { value: ' ran from a ban ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Ban deleted account' }))
+    expect(screen.queryByText(COPY.reasonRequired)).toBeNull()
+    // a click right after arming (a double-click) is ignored
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm ban' }))
+    expect(names(api)).not.toContain('banDeleted')
+    await Bun.sleep(ARM_MS + 20)
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm ban' }))
+    expect(await screen.findByText(COPY.banDeletedDone)).toBeTruthy()
+    expect(api.calls.filter((c) => c.name === 'banDeleted').map((c) => c.args)).toEqual([[7, 'ran from a ban']])
+    // done: no second ban from this report, and the report is still there to be marked
+    expect(screen.queryByRole('button', { name: 'Ban deleted account' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Mark actioned' })).toBeTruthy()
+    expect(api.calls.filter((c) => c.name === 'listReports').length).toBe(1)
+  })
+
+  test('ban deleted account: says why when the account is out of reach or ranks too high', async () => {
+    let code = 'not_found'
+    setup(
+      {
+        banDeleted: async () => {
+          throw new ApiError(code)
+        },
+      },
+      [report({ target_id: null })],
+    )
+    await screen.findByText('spam links')
+    const press = async () => {
+      fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'x' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Ban deleted account' }))
+      await Bun.sleep(ARM_MS + 20)
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm ban' }))
+    }
+    await press()
+    expect(await screen.findByText(COPY.banDeletedGone)).toBeTruthy()
+    code = 'forbidden'
+    await press()
+    expect(await screen.findByText("You can't act on someone with the same or a higher role.")).toBeTruthy()
+    expect(screen.queryByText(COPY.banDeletedDone)).toBeNull()
+  })
+
+  test('a snapshot line is two columns: who, and the text in a column of its own', async () => {
+    setup()
+    const body = await screen.findByText('hello there')
+    expect(body.className).toContain('msg-body')
+    const row = body.parentElement!
+    expect(row.className).toBe('msg-row')
+    expect([...row.children].map((c) => c.className)).toEqual(['msg-time muted', 'msg-who', 'msg-body snap-body'])
+    expect(row.querySelector('.msg-who')!.textContent).toBe('lena:')
+    // the highlight and the deleted mark still sit on their lines
+    expect(screen.getByText('buy now').closest('li')!.className).toContain('snap-hl')
+    expect(screen.getByText('gone line').textContent).toBe('gone line (deleted)')
   })
 
   test('ban confirmation expires after 5 s', async () => {
@@ -231,5 +320,168 @@ describe('reports', () => {
     } finally {
       jest.useRealTimers()
     }
+  })
+
+  describe('paging', () => {
+    const many = (n: number, from = 100) =>
+      Array.from({ length: n }, (_, i) =>
+        report({ id: from - i, reason: `reason ${from - i}`, created_at: new Date(Date.UTC(2026, 10, 12, 10, 0, from - i)).toISOString() }),
+      )
+    /** A backend holding `all` (newest first) that answers like the real one: status, cursor, limit. */
+    const paged = (all: Report[]) => async (status: Report['status'], before?: { created_at: string; id: number }, limit = 50) => {
+      const rows = all.filter((r) => r.status === status)
+      const start = before ? rows.findIndex((r) => r.id === before.id) + 1 : 0
+      return rows.slice(start, start + limit)
+    }
+    function setupPaged(all: Report[], over: Parameters<typeof fakeApi>[0] = {}) {
+      const api = fakeApi({ listReports: paged(all), names: async () => nameMap(), ...over })
+      render(
+        <AuthProvider client={client}>
+          <Reports api={api} pageSize={2} />
+        </AuthProvider>,
+      )
+      return api
+    }
+    const lists = (api: ReturnType<typeof fakeApi>) => api.calls.filter((c) => c.name === 'listReports').map((c) => c.args)
+
+    test('load more asks for the reports before the last one shown and appends them', async () => {
+      const all = many(5)
+      const api = setupPaged(all)
+      expect(await screen.findByText('reason 99')).toBeTruthy()
+      expect(screen.queryByText('reason 98')).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
+      expect(await screen.findByText('reason 97')).toBeTruthy()
+      expect(screen.getByText('reason 100')).toBeTruthy()
+      expect(lists(api)).toEqual([
+        ['open', undefined, 2],
+        ['open', { created_at: all[1]!.created_at, id: 99 }, 2],
+      ])
+      fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
+      expect(await screen.findByText('reason 96')).toBeTruthy()
+      // the last page was short: nothing more to load
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Load more' }) === null).toBe(true))
+      expect(document.querySelectorAll('li.report').length).toBe(5)
+    })
+
+    test('no load more when the first page is short', async () => {
+      setupPaged(many(1))
+      expect(await screen.findByText('reason 100')).toBeTruthy()
+      expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull()
+    })
+
+    test('resolving a report on a later page reloads everything shown, not just the first page', async () => {
+      const all = many(5)
+      const api = setupPaged(all, {
+        resolveReport: async (id, status) => {
+          all.find((r) => r.id === id)!.status = status
+        },
+      })
+      await screen.findByText('reason 99')
+      fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
+      await screen.findByText('reason 97')
+      const third = screen.getByText('reason 98').closest('li')!
+      fireEvent.click(within(third).getByRole('button', { name: 'Dismiss' }))
+      // compared to a boolean: a failing toBeNull() prints the element it got, and printing a happy-dom node takes seconds
+      await waitFor(() => expect(screen.queryByText('reason 98') === null).toBe(true))
+      expect(lists(api).at(-1)).toEqual(['open', undefined, 4])
+      // the four asked for are the four that are left: all of them show, and none is lost behind the first page
+      for (const id of [100, 99, 97, 96]) expect(screen.getByText(`reason ${id}`)).toBeTruthy()
+    })
+
+    test('changing the status starts again at the first page', async () => {
+      const all = [...many(3), report({ id: 1, status: 'dismissed', reason: 'old one' })]
+      const api = setupPaged(all)
+      await screen.findByText('reason 99')
+      fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
+      await screen.findByText('reason 98')
+      fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'dismissed' } })
+      expect(await screen.findByText('old one')).toBeTruthy()
+      expect(lists(api).at(-1)).toEqual(['dismissed', undefined, 2])
+    })
+
+    test('no load more while a reload is out: its answer must not be replaced by an older list', async () => {
+      const all = many(5)
+      const real = paged(all)
+      let hold = false
+      let release: () => void = () => {}
+      const api = setupPaged(all, {
+        listReports: (status, before, limit) =>
+          hold ? new Promise((r) => (release = () => void real(status, before, limit).then(r))) : real(status, before, limit),
+        resolveReport: async (id, status) => {
+          all.find((r) => r.id === id)!.status = status
+          hold = true
+        },
+      })
+      await screen.findByText('reason 99')
+      const first = screen.getByText('reason 100').closest('li')!
+      fireEvent.click(within(first).getByRole('button', { name: 'Dismiss' }))
+      await waitFor(() => expect(lists(api).length).toBe(2)) // the reload is out
+      const more = screen.getByRole('button', { name: 'Load more' }) as HTMLButtonElement
+      expect(more.disabled).toBe(true)
+      fireEvent.click(more)
+      expect(lists(api).length).toBe(2)
+      hold = false
+      release()
+      await waitFor(() => expect(screen.queryByText('reason 100') === null).toBe(true))
+      expect(screen.getByText('reason 98')).toBeTruthy()
+      await waitFor(() => expect((screen.getByRole('button', { name: 'Load more' }) as HTMLButtonElement).disabled).toBe(false))
+    })
+
+    test('an action that returns after the status changed reloads the status on screen, not its own', async () => {
+      const all = [...many(3), report({ id: 1, status: 'dismissed', reason: 'old one' })]
+      let release: () => void = () => {}
+      const api = setupPaged(all, {
+        resolveReport: (id, status) =>
+          new Promise<void>((r) => {
+            release = () => {
+              all.find((x) => x.id === id)!.status = status
+              r()
+            }
+          }),
+      })
+      await screen.findByText('reason 99')
+      const first = screen.getByText('reason 100').closest('li')!
+      fireEvent.click(within(first).getByRole('button', { name: 'Mark actioned' }))
+      fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'dismissed' } })
+      expect(await screen.findByText('old one')).toBeTruthy()
+      const before = lists(api).length
+      release()
+      await waitFor(() => expect(lists(api).length).toBe(before + 1))
+      expect(lists(api).at(-1)![0]).toBe('dismissed')
+      await new Promise((r) => setTimeout(r, 20))
+      expect(screen.getByText('old one')).toBeTruthy()
+      expect(document.querySelectorAll('li.report').length).toBe(1)
+      expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull()
+    })
+
+    test('names of a later page are added to the ones already known', async () => {
+      const all = many(4).map((r, i) => ({ ...r, reporter_id: `r${i}`, target_id: `t${i}` }))
+      const known = new Map<string, { nickname: string; role: Role }>()
+      for (let i = 0; i < 4; i++) known.set(`r${i}`, { nickname: `rep${i}`, role: 'user' }).set(`t${i}`, { nickname: `tar${i}`, role: 'user' })
+      // like the real one: only the ids asked for
+      setupPaged(all, { names: async (ids) => new Map(ids.filter((id) => known.has(id)).map((id) => [id, known.get(id)!])) })
+      expect(await screen.findByText('rep1 → tar1 (was troll)')).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
+      expect(await screen.findByText('rep3 → tar3 (was troll)')).toBeTruthy()
+      expect(screen.getByText('rep0 → tar0 (was troll)')).toBeTruthy()
+    })
+
+    test('a load more that answers after the status changed is dropped', async () => {
+      let release: () => void = () => {}
+      const all = [...many(3), report({ id: 1, status: 'dismissed', reason: 'old one' })]
+      const real = paged(all)
+      setupPaged(all, {
+        listReports: (status, before, limit) =>
+          before ? new Promise((r) => (release = () => void real(status, before, limit).then(r))) : real(status, before, limit),
+      })
+      await screen.findByText('reason 99')
+      fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
+      fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'dismissed' } })
+      expect(await screen.findByText('old one')).toBeTruthy()
+      release()
+      await new Promise((r) => setTimeout(r, 20))
+      expect(screen.queryByText('reason 98')).toBeNull()
+      expect(document.querySelectorAll('li.report').length).toBe(1)
+    })
   })
 })

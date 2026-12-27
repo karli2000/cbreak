@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { nickColor } from '../../../plugin/hooks/lib/format.ts'
 import { ApiError, type Bound, type ChatMessage } from '../api.ts'
 import { useOnAuthError } from '../auth.tsx'
 import { errorText } from '../copy.ts'
 import { ActionBar } from '../components/ActionBar.tsx'
+import { MessageRow } from '../components/MessageRow.tsx'
 
 type Instance = { room: string; instance: number; here: number }
 type Pick = { room: string; instance: number }
@@ -116,12 +116,11 @@ export function Live({ api }: { api: Bound }) {
           <ul className="reports">
             {lines.map((l) => (
               <li key={l.id}>
-                <strong style={{ color: nickColor(l.nickname) }}>{l.nickname}</strong>
-                {': '}
-                <span className="snap-body">{l.body}</span>{' '}
-                <button type="button" onClick={() => setOpenId(openId === l.id ? null : l.id)}>
-                  ⋯
-                </button>
+                <MessageRow nickname={l.nickname} body={l.body}>
+                  <button type="button" onClick={() => setOpenId(openId === l.id ? null : l.id)}>
+                    ⋯
+                  </button>
+                </MessageRow>
                 {openId === l.id && (
                   <ActionBar
                     target={{ userId: l.user_id ?? '', nickname: l.nickname }}
