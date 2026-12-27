@@ -32,10 +32,10 @@ Merging a pull request into `main` deploys what it changed. Each workflow in `.g
 |---|---|---|
 | `deploy-database.yml` | `supabase/migrations/**` | Starts a local stack, runs `bun run db:test` (pgTAP), and only if that passes: `supabase db push --remote=meioekkvutvrspfvqgye --skip-vault` (dry run first, so the log lists the migrations). |
 | `deploy-functions.yml` | `supabase/functions/**` | `supabase functions deploy github-age --use-api` (bundled server-side, no Docker). Its `GITHUB_TOKEN` secret stays in the dashboard. |
-| `deploy-mod-site.yml` | `site/**` and the two files the site imports from outside it (`plugin/hooks/lib/format.ts`, `plugin/shared/backend.ts`) | The site's headers test, then `bun run site:deploy` (Pages project `coffeebreak-mod`, mod.cbreak.dev). |
+| `deploy-mod-site.yml` | `site/**` and the three files the site imports from outside it (`plugin/hooks/lib/colors.ts`, `plugin/hooks/lib/format.ts`, `plugin/shared/backend.ts`) | The site's headers test, `bun run site:build`, then `bun run site:upload` (Pages project `coffeebreak-mod`, mod.cbreak.dev). The two halves of `site:deploy` are separate steps so that only the upload gets the Cloudflare token. |
 | `deploy-homepage.yml` | `web/**` and `plugin/shared/backend.ts` (imported by the `/api/stats` function) | `tests/unit/web.test.ts` and `web-stats.test.ts`, then `bun run web:deploy` (Pages project `cbreak-web`, cbreak.dev: `web/public/` plus the function in `web/functions/`). |
 
-None of them ever runs `supabase config push`. Each deploy job runs in the GitHub environment `production` (created on the first run; add required reviewers there if you ever want to approve deploys by hand), only on `main` (`if: github.ref == 'refs/heads/main'`, so a run started by hand on another branch deploys nothing), and stops with an error naming the missing secret when one is not set. Recommended: keep the secrets on the `production` environment (`gh secret set NAME --env production`) with a deployment branch policy of `main` only, instead of repository-level secrets, so a workflow file edited on another branch cannot reach them either. Actions are pinned to commit SHAs; `tests/unit/workflows.test.ts` checks the pins, the paths (including every file the site imports from outside `site/`), the project ref and the commands.
+None of them ever runs `supabase config push`. Each deploy job runs in the GitHub environment `production` (created on the first run; add required reviewers there if you ever want to approve deploys by hand), only on `main` (`if: github.ref == 'refs/heads/main'`, so a run started by hand on another branch deploys nothing), and stops with an error naming the missing secret when one is not set. A secret is set on the steps that need it (the check and the command that talks to Supabase or Cloudflare), never for a whole job: `bun install`, the tests and the site build run without it in their environment. That keeps a token out of the reach of code that merely reads its environment; it is not a wall. All steps of a job share one machine, so code run by an earlier step could still change what a later step runs (replace `node_modules/.bin/wrangler`, write to `$GITHUB_PATH`), and the packages wrangler and the Supabase CLI are made of run with the token in any case. A real separation would build in one job and upload from a second one with its own clean install; not done. Recommended: keep the secrets on the `production` environment (`gh secret set NAME --env production`) with a deployment branch policy of `main` only, instead of repository-level secrets, so a workflow file edited on another branch cannot reach them either. Actions are pinned to commit SHAs; `tests/unit/workflows.test.ts` checks the pins, the paths (including every file the site imports from outside `site/`), the project ref, the commands and which steps get a secret.
 
 Repository secrets (GitHub → Settings → Secrets and variables → Actions → New repository secret; or `gh secret set <NAME>` in your own terminal, which prompts for the value; never paste a secret into a chat):
 
@@ -46,6 +46,25 @@ Repository secrets (GitHub → Settings → Secrets and variables → Actions �
 Order: a migration reaches production a few minutes after the merge (the pgTAP job runs first), while a plugin change in the same merge is on `main` at once. When a new helper needs a new database function, merge the migration in its own pull request first and wait for the green deploy, then merge the plugin change.
 
 The pages project `cbreak-web` must exist before the first homepage deploy (`bunx wrangler@4.161.0 pages project create cbreak-web --production-branch main`, once). The manual commands below still work, for example to redeploy without a merge.
+
+## Checks on pull requests
+
+`.github/workflows/checks.yml` runs on every pull request, whatever it changes, and uses no secret and no environment (a pull request from a fork gets none anyway, and its first run waits for the owner's approval). One job, `checks`:
+
+1. `bun install --frozen-lockfile` with the Bun version the helper bundle names.
+2. `bun run test:unit`. This includes `tests/unit/helper-bundle.test.ts`, which builds the helper again and compares the result byte for byte with the committed `plugin/dist/cbreakd.js`. The bundle is 270 KB of minified code that nobody can review by eye; with this check a pull request cannot change it without changing the source it is built from.
+3. `bunx tsc --noEmit` and `scripts/prepublish-audit.sh` (no secret in a tracked file).
+4. In `site/`: `bun install --frozen-lockfile`, `bun test` (it builds the site and checks the headers) and `bunx tsc -p .`.
+
+It does not start a Supabase stack: the pgTAP suite runs in `deploy-database.yml` right before a migration is applied, and the integration tests are run by hand.
+
+`checks` is a required status check of the ruleset `main: pull requests only` (id 27184087; GitHub → Settings → Rules → Rulesets), so a pull request cannot be merged while it is red or has not run. That is why the workflow has no branch or path filter: a required check that never starts blocks the merge for good. To get out of a broken check, the owner removes the status check from the ruleset, merges the fix and adds it again.
+
+What it cannot do: a pull request can change `checks.yml` itself, and the changed file is what runs. That is visible in the diff, so read a change to `.github/workflows/` like one to the deploy workflows. The trigger must stay `pull_request`; `pull_request_target` would run a stranger's code with the repository's token.
+
+A stacked pull request (its base is another branch) is checked like any other. When its base is merged and GitHub points it at `main`, no new run starts; the run it already has counts. Only a pull request whose branch was cut before `checks.yml` existed has no run: push to it, or close and reopen it.
+
+The Bun version is in five workflow files and in line 2 of the bundle. After `bun run helper:bundle` with a new Bun, change `bun-version` in all five (the test compares them).
 
 ## Auth configuration (dashboard, set by the owner)
 

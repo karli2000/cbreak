@@ -4,7 +4,9 @@
 // Every attempt is recorded in profiles.github_age_checked_at and a profile is looked up on
 // GitHub at most once an hour, so a profile whose lookup keeps failing cannot burn the shared
 // token's rate limit (429 try_later meanwhile).
-import { createClient } from "jsr:@supabase/supabase-js@2";
+// An exact version, the one the helper and the moderator site run (bun.lock): a range such as `@2` is
+// resolved anew at every deploy, so a deploy could ship code nobody here has run. Bump it with them.
+import { createClient } from "jsr:@supabase/supabase-js@2.119.0";
 
 const RETRY_AFTER_MS = 60 * 60 * 1000;
 
