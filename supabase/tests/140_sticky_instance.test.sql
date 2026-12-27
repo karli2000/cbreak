@@ -40,6 +40,8 @@ select public.leave_room();
 
 -- a full preferred instance is ignored
 select tests.logout();
+-- now() stands still in a test, and a person may enter a room 6 times a minute (migration 20261227000200)
+delete from private.rate_limits where user_id = :'me';
 insert into public.occupancy (user_id, room, instance)
   select tests.create_user('full_' || g), 'st-room', 3 from generate_series(1, 50) g;
 select tests.login_as(:'me');

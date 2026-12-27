@@ -74,12 +74,13 @@ The code, prompts, file names and project data never leave your machine, and the
 What the server keeps, and for how long:
 
 - Chat messages: 15 minutes.
-- Reports (with a snapshot of the nearby chat lines): 90 days after they are resolved.
+- Reports (with a snapshot of the nearby chat lines): 90 days after they are resolved, or 90 days after they were filed when nobody handled them.
 - Moderator actions: 1 year.
 - Your profile (nickname, GitHub user id, GitHub account creation date, role, mute or ban state): until you delete your account. Other people in the rooms only ever see your nickname, never your GitHub name.
+- For 30 days after you delete your account, under a one-way hash of your GitHub id: your nickname, role, last nickname change, an active mute and the numbers of the reports about you. So a mute and the reports survive deleting the account and signing up again, and a moderator can still ban the GitHub account behind a report.
 - If you were banned, a one-way hash of your GitHub id stays after you delete your account, so the ban sticks.
 
-Run `/cbreak delete-account yes` to delete your account and everything tied to it. Signing in with GitHub without finishing setup still leaves a sign-in record with Supabase Auth (your GitHub email and public profile data); `/cbreak delete-account yes` removes it as well, even though you never picked a nickname. Data is hosted on Supabase in Frankfurt (eu-central-1).
+Run `/cbreak delete-account yes` to delete your account and your profile; what stays for a while afterwards is in the list above, and in full at [cbreak.dev/privacy](https://cbreak.dev/privacy). Signing in with GitHub without finishing setup still leaves a sign-in record with Supabase Auth (your GitHub email and public profile data); `/cbreak delete-account yes` removes it as well, even though you never picked a nickname. Data is hosted on Supabase in Frankfurt (eu-central-1).
 
 ## Room rules
 

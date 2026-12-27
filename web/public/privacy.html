@@ -21,7 +21,7 @@
   </nav>
   <div class="hero-copy">
     <h1>privacy<span class="caret" aria-hidden="true"></span></h1>
-    <p class="lede">What cbreak stores about you, why, for how long, and what you can do about it. Last updated 20 November 2026.</p>
+    <p class="lede">What cbreak stores about you, why, for how long, and what you can do about it. Last updated 27 December 2026.</p>
   </div>
 </header>
 
@@ -82,15 +82,15 @@
     <tr><td>Who is in a room</td><td>until you leave, or about two minutes after your client stops</td></tr>
     <tr><td>Rate-limit counters</td><td>minutes</td></tr>
     <tr><td>Account, profile and sign-in data</td><td>until you delete your account</td></tr>
-    <tr><td>Open reports</td><td>until a moderator handles them</td></tr>
+    <tr><td>Open reports</td><td>until a moderator handles them, at most 90 days</td></tr>
     <tr><td>Handled reports, with their snapshots</td><td>90 days after they are handled</td></tr>
     <tr><td>Moderation log</td><td>1 year</td></tr>
-    <tr><td>After deleting an account: nickname, last nickname change and an active mute, stored under a hash of the GitHub id</td><td>30 days, so deleting an account does not end a mute and a nickname is not free for others at once</td></tr>
+    <tr><td>After deleting an account: nickname, role, last nickname change, an active mute, the former account id and the numbers of the reports about the account, stored under a hash of the GitHub id</td><td>30 days, so deleting an account does not end a mute or a pending report, and a nickname is not free for others at once</td></tr>
     <tr><td>A ban: a hash of the banned GitHub id</td><td>until the ban is lifted</td></tr>
     <tr><td>Daily message totals (no content, no sender)</td><td>no limit</td></tr>
   </tbody>
 </table>
-<p>Deleting your account removes your sign-in record and profile. Reports and moderation log entries about you stay until their own time is up, without a link to your account, but a report snapshot still contains the nicknames and messages it captured.</p>
+<p>Deleting your account removes your sign-in record and profile. Reports and moderation log entries about you stay until their own time is up, without a link to your account, but a report snapshot still contains the nicknames and messages it captured. For 30 days after the deletion two things can still happen: if you sign up again with the same GitHub account, those reports and log entries are linked to your new profile; and a moderator who handles a report about the deleted account can ban the GitHub account behind it from signing up again. Such a ban is logged with the nickname the account had.</p>
 
 <h2 id="processors">Service providers</h2>
 <ul>
