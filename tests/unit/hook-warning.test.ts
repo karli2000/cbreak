@@ -26,3 +26,32 @@ test('the mod hooks no tool call, as the README says', () => {
   expect(readme.includes("A hook may approve or rewrite every tool call before you're asked")).toBe(true)
   expect(readme.includes('claude plugin validate plugin')).toBe(true)
 })
+
+// Claude Code hands a mod the prompt (`prompt.submit`, `turn.start`) and the answer
+// (`turn.complete`) with the events cbreak listens to. The privacy texts say that the mod uses
+// only the timing, and that it has no hook on tool calls (they used to say it "sees tool calls").
+const PRIVACY_TEXTS = [
+  'README.md',
+  'plugin/skills/cbreak-help/SKILL.md',
+]
+
+test('the privacy texts say what the mod is handed, and none claims tool calls', () => {
+  for (const path of PRIVACY_TEXTS) {
+    const text = read(path)
+    expect([path, /sees (your )?prompts and tool calls/.test(text)]).toEqual([path, false])
+    expect([path, /Claude's answer/.test(text)]).toEqual([path, true])
+    expect([path, /(no hook on|does not hook) tool calls/.test(text)]).toEqual([path, true])
+  }
+})
+
+test("the README's privacy paragraph is the help skill's, word for word", () => {
+  const skill = read('plugin/skills/cbreak-help/SKILL.md')
+  const paragraph = /^## Privacy\n\n(.+)\n/m.exec(skill)?.[1] ?? ''
+  expect(paragraph.length).toBeGreaterThan(100)
+  expect(read('README.md').includes(`## Privacy\n\n${paragraph}\n`)).toBe(true)
+})
+
+test('the hooks read no prompt and no answer', () => {
+  const src = read('plugin/hooks/register.ts')
+  expect(src.match(/\be\.(text|answer|attachments|context)\b/g) ?? []).toEqual([])
+})
