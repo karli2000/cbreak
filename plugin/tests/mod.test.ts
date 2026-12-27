@@ -404,6 +404,20 @@ test('the helper runs from the committed bundle with bun on PATH', async ($, on)
   expect(argv[1]).toEndWith('/dist/cbreakd.js')
 })
 
+test('the helper and the Bun probes start in the plugin folder, never in the session\'s directory', async ($, on) => {
+  // Bun reads bunfig.toml (preload = code) and .env from its working directory: in the session's
+  // directory that would be a file of whatever repository the person has open
+  const w = world(on, { path: '1.1.38', home: '1.4.4' })
+  await startSession($)
+  await $.turn.start({ text: 'long task', turnId: 't1' })
+  await w.clock.advance(20_000)
+  expect(w.probes).toHaveLength(2)
+  expect(w.spawns).toHaveLength(1)
+  const root = w.spawns[0]!.argv[1]!.replace(/\/dist\/cbreakd\.js$/, '')
+  expect(root.startsWith('/')).toBe(true)
+  for (const s of [...w.probes, ...w.spawns]) expect(s.cwd).toBe(root)
+})
+
 test('finds bun in ~/.bun/bin when PATH has none', async ($, on) => {
   const w = world(on, { path: null, home: '1.4.4' })
   await startSession($)

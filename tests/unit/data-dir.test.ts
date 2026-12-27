@@ -47,3 +47,16 @@ test('an existing cbreak folder is never overwritten', () => {
   expect(readFileSync(join(cfg, 'cbreak', 'auth.json'), 'utf8')).toBe('new')
   expect(existsSync(join(cfg, 'coffeebreak'))).toBe(true)
 })
+
+test('an empty or relative XDG_CONFIG_HOME is ignored, so the login never lands in the working directory', () => {
+  const home = temp()
+  expect(dataDirFor({ XDG_CONFIG_HOME: '' }, home)).toBe(join(home, '.config', 'cbreak'))
+  expect(dataDirFor({ XDG_CONFIG_HOME: 'cfg' }, home)).toBe(join(home, '.config', 'cbreak'))
+  expect(dataDirFor({ XDG_CONFIG_HOME: './cfg' }, home)).toBe(join(home, '.config', 'cbreak'))
+})
+
+test('a relative CBREAK_DATA_DIR is ignored too', () => {
+  const home = temp()
+  expect(dataDirFor({ CBREAK_DATA_DIR: 'data' }, home)).toBe(join(home, '.config', 'cbreak'))
+  expect(dataDirFor({ CBREAK_DATA_DIR: '' }, home)).toBe(join(home, '.config', 'cbreak'))
+})
