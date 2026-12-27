@@ -9,6 +9,10 @@ export const COPY = {
   resolvedRetention: 'Resolved reports are kept 90 days.',
   adminIsFinal: "Admins can't be changed from this site afterwards.",
   reasonRequired: 'A reason is required.',
+  banDeletedHint: 'This account deleted itself. For 30 days after that you can still ban the GitHub account behind it.',
+  banDeletedDone: 'The GitHub account behind this report is banned. Mark the report as actioned when you are done.',
+  banDeletedGone:
+    "This account can't be banned from here: it was deleted more than 30 days ago or left no record, or it has signed up again. Reload the page; if it is back, the report names it and the usual ban works.",
 }
 
 const TEXTS: Record<string, string> = {

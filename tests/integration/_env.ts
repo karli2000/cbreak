@@ -144,6 +144,12 @@ export async function bareUser(github = false): Promise<TestUser> {
   return client;
 }
 
+/** For a user who deleted their own account in a test: cleanup() must not try to delete them again (it throws when a delete fails). */
+export function untrack(u: TestUser): void {
+  const i = created.indexOf(u);
+  if (i >= 0) created.splice(i, 1);
+}
+
 /** Removes all channels and deletes every user created since the last cleanup. */
 export async function cleanup(): Promise<void> {
   const users = created.splice(0);

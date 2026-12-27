@@ -59,12 +59,13 @@ Custom domain `mod.cbreak.dev` (owner, 2026-11-14): Pages dashboard → `coffeeb
 - Signed in as `karli2000` (admin), you see all tabs (Reports, Live, Users, Bans, Audit, Admin).
 - A non-staff GitHub account sees `You're not a moderator.`
 - The report queue shows a test report.
+- A report about an account that has deleted itself shows `Ban deleted account`; banning it and signing in again with that GitHub account ends with the removed message in the plugin.
 - The live view shows a test message.
 - The audit log lists the actions just taken.
 - Signing out of the site does not sign out the Claude Code plugin (`/cbreak status` still shows you signed in).
 
 ## Known limits
 
-- The report queue shows at most the 100 newest reports per status; older ones are not paged. Resolved reports are deleted after 90 days anyway; a backlog of more than 100 open reports would need paging.
-- A report about an account that deleted itself shows `deleted user` and has no ban button yet. Until the site has one, a moderator bans the GitHub account behind such a report with the RPC `mod_ban_deleted(report_id, reason)` (migration `20261227000200`; works for 30 days after the deletion, `not_found` after that or once the account is back, in which case the report points at the new profile and the normal ban applies). An admin lifts it with `Unban a deleted account by GitHub id`. Open reports are deleted 90 days after they were filed.
+- A report about an account that deleted itself shows `deleted user` (with the nickname stored on the reported message) and, while it is open, the button `Ban deleted account`. It bans the GitHub account behind the report (`mod_ban_deleted`, migration `20261227000200`) for 30 days after the deletion. After that, or when the account was removed another way, it says the account is out of reach. If the same GitHub account has signed up again, a reload shows the report with the new profile and the usual `Ban`. A deleted moderator can only be banned by an admin. An admin lifts such a ban with `Unban a deleted account by GitHub id`, for which the person has to name their GitHub account. Open reports are deleted 90 days after they were filed.
+- The report queue loads 50 reports at a time (`Load more`), newest first. It has no search and no count.
 - Integration tests run against the hosted project (`INTEGRATION_ALLOW_REMOTE=1`, see `docs/deploy.md`) delete their users and rooms, but they leave rows behind: `mod_actions` rows (they keep the deleted test users' ids, so the audit log shows `deleted user`) and reports (reporter and target become null, shown as `deleted user → deleted user`; open ones stay in the Open queue until someone dismisses them, at most 90 days). Audit rows expire after 1 year, resolved reports 90 days after resolving.
