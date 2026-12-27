@@ -33,6 +33,8 @@ test('the mod hooks no tool call, as the README says', () => {
 const PRIVACY_TEXTS = [
   'README.md',
   'plugin/skills/cbreak-help/SKILL.md',
+  'web/public/index.html',
+  'web/public/privacy.html',
 ]
 
 test('the privacy texts say what the mod is handed, and none claims tool calls', () => {

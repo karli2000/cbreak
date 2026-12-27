@@ -121,7 +121,7 @@ claude plugin install cbreak@cbreak</code></pre>
 <section class="facts" aria-labelledby="privacy">
   <div>
     <h2 id="privacy">What leaves your machine</h2>
-    <p>cbreak sees your prompts and tool calls, because it has to know when Claude is busy, but it never sends them anywhere. Only four things leave your machine: your sign-in token, the room name, what you type in the chat and reports you file.</p>
+    <p>cbreak has to know when Claude is busy, so Claude Code tells it when a turn starts and ends, with your prompt and Claude's answer attached. cbreak uses only the timing and never sends them anywhere, and it has no hook on tool calls. Only four things leave your machine: your sign-in token, the room name, what you type in the chat and reports you file.</p>
     <p>Messages are deleted after 15 minutes. <code>/cbreak delete-account yes</code> deletes your account. The backend runs on Supabase in Frankfurt.</p>
   </div>
   <div>
