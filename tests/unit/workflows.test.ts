@@ -223,6 +223,16 @@ describe('checks.yml', () => {
     expect(w.jobs['checks']!.name).toBeUndefined()
   })
 
+  test('nothing can skip the job or a step, or let a failure pass', () => {
+    // GitHub counts a skipped job as passed: a stray `if:` would quietly switch the required check off
+    const job = w.jobs['checks']! as unknown as Record<string, unknown>
+    expect(Object.keys(job).sort()).toEqual(['runs-on', 'steps', 'timeout-minutes'])
+    for (const s of steps()) {
+      for (const key of Object.keys(s)) expect(['name', 'uses', 'with', 'run', 'working-directory']).toContain(key)
+    }
+    expect(raw).not.toMatch(/continue-on-error|\|\|\s*true/)
+  })
+
   test('every action is pinned to a commit', () => {
     const uses = steps().flatMap((s) => (s.uses ? [s.uses] : []))
     expect(uses.length).toBeGreaterThan(0)
