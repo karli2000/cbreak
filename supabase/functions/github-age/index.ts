@@ -59,15 +59,23 @@ Deno.serve(async (req) => {
     Accept: "application/vnd.github+json",
   };
   const ghToken = Deno.env.get("GITHUB_TOKEN");
-  if (ghToken) headers.Authorization = `Bearer ${ghToken}`;
-
-  let res: Response;
-  try {
-    res = await fetch(`https://api.github.com/user/${id}`, {
-      headers,
+  const lookup = (auth: boolean) =>
+    fetch(`https://api.github.com/user/${id}`, {
+      headers: auth && ghToken ? { ...headers, Authorization: `Bearer ${ghToken}` } : headers,
       redirect: "error",
       signal: AbortSignal.timeout(8000),
     });
+
+  let res: Response;
+  try {
+    res = await lookup(true);
+    // An expired or revoked GITHUB_TOKEN answers 401 for every profile: ask once more without it
+    // (60 requests an hour per IP), so new people are not stuck in slow mode until it is renewed.
+    if (res.status === 401 && ghToken) {
+      console.error("github-age: GITHUB_TOKEN was refused (expired?), retrying without it");
+      await res.body?.cancel();
+      res = await lookup(false);
+    }
   } catch {
     return json({ error: "github_unavailable" }, 502);
   }

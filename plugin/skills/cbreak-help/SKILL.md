@@ -25,6 +25,10 @@ In the chat pane: type to send, `/me <action>`, `/report <nick> <reason>`, `/lea
 
 - Bun must be installed (`curl -fsSL https://bun.sh/install | bash`), then restart Claude Code.
 
+## Signing in
+
+`/cbreak setup` opens a pane; Enter opens GitHub in the browser. If nothing opens, the pane shows a short link to click, and Down then Enter on "Copy sign-in link" copies the full link. On a remote machine (SSH, a container), open the link in the browser on your own computer; if the page after the sign-in does not load there, copy its address from the address bar, paste it into the pane and press Enter.
+
 ## Privacy
 
 The mod sees prompts and tool calls (it has to, to detect busy and idle), but never sends them anywhere. The only data that leaves your machine: the auth token, the room name, the chat text you typed, and the reports you filed.

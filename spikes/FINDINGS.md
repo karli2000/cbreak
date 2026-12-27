@@ -151,3 +151,14 @@ Spike mod in tmux (160×30): the pane opened without focus (the keyboard stays i
 - Without the scroll call the window stayed where it was (`old line 22` at the bottom while new lines were added below).
 
 Outcome: the Controller scrolls the open pane to its end whenever it adds lines (0.3.10).
+
+## S7: the setup pane in a real terminal (2026-12-27, Claude Code 2.1.358)
+
+`claude --plugin-dir plugin` in tmux (150×42), a temp `CBREAK_DATA_DIR`, `CBREAK_NO_BROWSER=1`, `/cbreak setup` typed at the prompt.
+
+- **An `Input` without `autoFocus` gets no cursor when its pane takes the keyboard.** The setup input had none (only the chat input did, since 0.2.x): the pane opened, but the terminal cursor stayed in Claude Code's prompt, Enter did nothing ("Press Enter to open GitHub") and typed letters went to the prompt. With `autoFocus: true` the cursor lands in the field (it shows `⏎ submit`) and Enter starts the sign-in.
+- `Link({ href })` draws an OSC 8 hyperlink (`ESC ]8;id=…;<href> ESC \ <text> ESC ]8;; ESC \`); with no label the text is the URL.
+- A `Button` below the input is reached with Down; Enter presses it. `$.ui.copy({ text })` put the text on the clipboard (the tmux buffer held the full sign-in URL) and answered `isCopied: true`; `$.ui.focus({ requestId, key })` from the press handler moved the cursor back into the input.
+- The helper's short link (`http://127.0.0.1:<port>/go/<token>`) answered 302 to the hosted `/auth/v1/authorize` URL.
+
+Outcome: `autoFocus` on the setup input, the sign-in link as a `Link`, a copy button under the input (0.3.11).

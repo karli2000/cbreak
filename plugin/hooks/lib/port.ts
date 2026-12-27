@@ -25,6 +25,8 @@ export interface Port {
   status(text: string | undefined): void
   toast(text: string): void
   after(ms: number, fn: () => void): Timer
+  /** Puts `text` on the person's clipboard (`$.ui.copy`); false when nothing could be copied. */
+  copy(text: string): Promise<boolean>
   /** Whether a subagent or teammate of this session is still working (`$.agent.list()`); false on error. */
   agentsBusy(): Promise<boolean>
   loadSettings(): Promise<Settings>
@@ -54,4 +56,16 @@ export type PaneView =
       suggestions: EmojiSuggestion[]
       colors: PaneColors
     }
-  | { mode: 'setup'; lines: string[]; draft: string; placeholder: string; colors: PaneColors }
+  /**
+   * `link`: the pending sign-in's link, drawn under the lines as `text` + the link (`label`, else the
+   * URL itself). `copyLabel`: the button under the input that copies the sign-in URL (null: none).
+   */
+  | {
+      mode: 'setup'
+      lines: string[]
+      draft: string
+      placeholder: string
+      link: { text: string; href: string; label?: string } | null
+      copyLabel: string | null
+      colors: PaneColors
+    }

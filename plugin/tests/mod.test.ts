@@ -68,6 +68,8 @@ function world(on: On, bun: Bun = { path: '1.4.4', home: null }) {
     commands: [] as string[],
     opens: [] as PaneOpenArgs[],
     toasts: [] as string[],
+    /** Texts the plugin put on the clipboard (`$.ui.copy`). */
+    copies: [] as string[],
     /** What `$.agent.list()` answers. */
     agents: [] as AgentInfo[],
   }
@@ -93,6 +95,10 @@ function world(on: On, bun: Bun = { path: '1.4.4', home: null }) {
   on('ui.panes', async () => ({ value: [] }))
   on('ui.scroll', async () => ({}))
   on('ui.status', async () => ({ value: undefined }))
+  on('ui.copy', async (_$, e) => {
+    w.copies.push(e.text)
+    return { value: { isCopied: true as const } }
+  })
   on('ui.toast', async (_$, e) => {
     w.toasts.push(e.text)
     return { value: undefined }
@@ -535,5 +541,66 @@ test('docked, the setup input sits at the bottom of the pane too', async ($, on)
   expect(parts).toHaveLength(2) // lines, input
   expect(parts[0]!.props).toMatchObject({ flexGrow: 1, justifyContent: 'flex-end' })
   expect(holdsInput(parts[1]!, 'setup')).toBe(true)
+  await ui.unmount()
+})
+
+test('setup: the pending sign-in is a link above the input, with a copy button under it', async ($, on) => {
+  const w = world(on)
+  await startSession($)
+  w.helper.emit({ type: 'hello', protocol: 1, pid: 4242, socket: SOCKET })
+  w.helper.emit({ type: 'auth', state: 'signed_out' })
+  await runCbreak($, 'setup')
+  await w.clock.settle()
+  const ui = await mountPane($, 'inline')
+  expect(await ui.find({ type: 'Link' })).toBeUndefined()
+  expect(await ui.find({ type: 'Button', key: 'copy-link' })).toBeUndefined()
+  // the field takes the cursor when the pane takes the keyboard: without autoFocus the ring starts
+  // on nothing, and "Press Enter to open GitHub" goes to Claude Code's prompt instead (0.3.11)
+  expect((await ui.find({ type: 'Input', key: 'setup' }))?.props.autoFocus).toBe(true)
+
+  const url = 'https://example.supabase.co/auth/v1/authorize?provider=github&code_challenge=abc'
+  const local = 'http://127.0.0.1:4100/go/ab12cd34ef'
+  w.helper.emit({ type: 'login', url, local, remote: false })
+  await w.clock.settle()
+  // on the person's own machine the short link is drawn (it never wraps), not the long URL
+  expect((await ui.find({ type: 'Link' }))?.props).toMatchObject({ href: local })
+  expect(JSON.stringify(await ui.drawn())).not.toContain(url)
+  // the button comes AFTER the input: the focus ring follows positions (spike S4), so a button
+  // appearing before the input would take the ring off it
+  const keyed = (await ui.findAll({})).flatMap((el) => (typeof el.props.key === 'string' ? [el.props.key] : []))
+  expect(keyed).toEqual(['setup', 'copy-link'])
+  expect((await ui.find({ type: 'Button', key: 'copy-link' }))?.props).toMatchObject({ label: 'Copy sign-in link' })
+
+  await ui.press({ key: 'copy-link' })
+  await w.clock.settle()
+  expect(w.copies).toEqual([url]) // the full URL: it works in any browser, on any machine
+  expect(JSON.stringify(await ui.drawn())).toContain('Sign-in link copied')
+
+  // signed in: the link and the button go
+  w.helper.emit({ type: 'auth', state: 'needs_nickname' })
+  await w.clock.settle()
+  expect(await ui.find({ type: 'Link' })).toBeUndefined()
+  expect(await ui.find({ type: 'Button', key: 'copy-link' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('setup on a remote machine: the full sign-in URL is the link, and a pasted address goes to the helper', async ($, on) => {
+  const w = world(on)
+  await startSession($)
+  w.helper.emit({ type: 'hello', protocol: 1, pid: 4242, socket: SOCKET })
+  w.helper.emit({ type: 'auth', state: 'signed_out' })
+  await runCbreak($, 'setup')
+  await w.clock.settle()
+  const ui = await mountPane($, 'inline')
+  const url = 'https://example.supabase.co/auth/v1/authorize?provider=github&code_challenge=abc'
+  w.helper.emit({ type: 'login', url, local: 'http://127.0.0.1:4100/go/ab12cd34ef', remote: true })
+  await w.clock.settle()
+  expect((await ui.find({ type: 'Link' }))?.props).toMatchObject({ href: url, label: 'the GitHub sign-in page' })
+  expect((await ui.find({ type: 'Input', key: 'setup' }))?.props.placeholder).toBe('paste the page address here')
+  const pasted = 'http://127.0.0.1:4100/callback?n=abc&code=xyz'
+  await ui.input({ key: 'setup', text: pasted })
+  await w.clock.settle()
+  const finish = w.fetches.find((f) => new URL(f.url).pathname === '/login/finish')
+  expect(JSON.parse(String(finish?.init?.body))).toEqual({ url: pasted })
   await ui.unmount()
 })

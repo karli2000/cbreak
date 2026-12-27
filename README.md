@@ -99,6 +99,8 @@ Moderators use the moderator site: https://mod.cbreak.dev (sign in with GitHub).
 ## Troubleshooting
 
 - **"cbreak needs Bun"**: install Bun with `curl -fsSL https://bun.sh/install | bash`, then restart Claude Code. The mod looks for `bun` on your `PATH` and at `~/.bun/bin/bun`.
+- **Signing in**: `/cbreak setup` opens GitHub in your browser when you press Enter. If nothing opens, the pane shows a short link to click, and `↓` then Enter on **Copy sign-in link** puts the full link on your clipboard.
+- **Signing in on a remote machine** (SSH, a container, Codespaces): open the sign-in link in the browser on your own computer. After you sign in, the browser lands on a `127.0.0.1` page that may not load there; copy that page's address from the address bar, paste it into the setup pane and press Enter. If cbreak does not notice that it runs remotely, start Claude Code with `CBREAK_REMOTE=1`.
 - **The pane does not show up**: your terminal is probably narrower than about 144 columns. Use `/cbreak` while Claude is busy, or widen the terminal.
 - **A stale helper**: the mod starts a small background helper (`cbreakd`) that exits on its own when Claude Code closes, or after 60 seconds without hearing from the mod. If something looks stuck, restart Claude Code.
 - Anything else: https://github.com/karli2000/cbreak/issues

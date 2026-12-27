@@ -97,7 +97,11 @@ describe('copy', () => {
       nickname_invalid: '3–20 characters: a–z, 0–9, _ and -.', nickname_reserved: 'That name is reserved.',
       nickname_taken: 'That name is taken.', nickname_change_too_soon: 'You can change your name once every 30 days.',
       not_signed_in: 'Not signed in. Run /cbreak setup.', network: "Can't reach cbreak, retrying…",
-      login_failed: 'GitHub sign-in failed. Run /cbreak setup to try again.',
+      login_failed: "The GitHub sign-in didn't finish. Press Enter to try again.",
+      login_expired: 'That sign-in has expired. Press Enter to start again.',
+      login_link_invalid:
+        "That's not the address of the page GitHub sent you to. Sign in first, then copy it from the browser's address bar.",
+      login_code_rejected: "That address didn't work (it can be used once). Press Enter to start again.",
     }
     for (const [c, t] of Object.entries(table)) expect(errorText(c)).toBe(t)
   })

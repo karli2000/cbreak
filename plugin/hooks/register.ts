@@ -11,7 +11,7 @@ import { splitLines } from './lib/format.ts'
 import { bunVersionOk, helperArgv, homeBunPath } from './lib/helper-argv.ts'
 import type { Port, Timer } from './lib/port.ts'
 import { mergeStored, type Settings } from './lib/settings.ts'
-import { renderPane, SAY_KEY } from './pane.ts'
+import { renderPane, SAY_KEY, SETUP_KEY } from './pane.ts'
 
 type Engine = EngineInterface
 type ExitInfo = { code: number | null; signal: string | null; stderr: string }
@@ -72,6 +72,7 @@ function forwarder(): Port {
     status: (text) => now().status(text),
     toast: (text) => now().toast(text),
     after: (ms, fn) => now().after(ms, fn),
+    copy: (text) => now().copy(text),
     agentsBusy: () => now().agentsBusy(),
     loadSettings: () => now().loadSettings(),
     saveSettings: (s) => now().saveSettings(s),
@@ -102,6 +103,7 @@ function portOver($: Engine): Port {
     status: (text) => $.ui.status(text),
     toast: (text) => $.ui.toast(text, { timeoutMs: TOAST_MS }),
     after: (ms, fn) => $.clock.after(ms, fn),
+    copy: (text) => copyText($, text),
     agentsBusy: () => agentsBusy($),
     loadSettings: () => loadSettings($),
     saveSettings: (s) => saveSettings($, s),
@@ -304,6 +306,18 @@ function redraw($: Engine): void {
   $.ui.open({ id: PANE, title, ...bgOpt() }).catch(() => {})
 }
 
+/**
+ * Puts `text` on the person's clipboard: the terminal's own tool or OSC 52 (which also crosses an
+ * SSH session). False when nothing was copied, or on a Claude Code build without `$.ui.copy`.
+ */
+async function copyText($: Engine, text: string): Promise<boolean> {
+  try {
+    return (await $.ui.copy({ text })).isCopied
+  } catch {
+    return false
+  }
+}
+
 function scrollToEnd($: Engine): void {
   $.ui.scroll({ in: PANE, to: 'end' }).catch(() => {})
 }
@@ -381,7 +395,7 @@ export const register: Register = (on) => {
   }).catch(async (_$, e, next) => next(e))
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Input, Button } = $.ui.resolve(e)
+    const { Box, Text, Input, Button, Link } = $.ui.resolve(e)
     const c = controller
     if (!c) return Text({ dimColor: true, children: '☕' })
     // Docked beside the transcript the frame has a fixed height: fill it, so the input is always
@@ -389,7 +403,7 @@ export const register: Register = (on) => {
     const fillRows = e.props.placement === 'dock' ? e.props.scroll.bodyRows : 0
     return renderPane(
       c.view(),
-      { Box, Text, Input, Button },
+      { Box, Text, Input, Button, Link },
       {
         input: (v) => c.input(v),
         submit: (v) => void c.submit(v),
@@ -400,6 +414,14 @@ export const register: Register = (on) => {
             .focus({ requestId: PANE, key: SAY_KEY })
             .catch(() => {})
             .finally(() => c.pickSuggestion(name))
+        },
+        // The copy button: the keyboard goes back to the input (the next thing typed or pasted
+        // belongs there), then the sign-in URL is copied and a line says so.
+        copy: () => {
+          $.ui
+            .focus({ requestId: PANE, key: SETUP_KEY })
+            .catch(() => {})
+            .finally(() => void c.copyLoginLink())
         },
       },
       fillRows,

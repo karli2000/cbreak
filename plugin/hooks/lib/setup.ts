@@ -1,7 +1,7 @@
 // The setup flow (GitHub sign-in, nickname, rules) and every /cbreak subcommand except the bare one.
 // The Controller owns the helper process and the break; it hands this class a narrow `SetupHost`.
 // Pure: every side effect goes through the host and its Port. Runs in the mod environment.
-import type { Api, ApiPath, ApiResult, AuthState } from '../../shared/protocol.ts'
+import type { Api, ApiPath, ApiResult, AuthState, LoginInfo } from '../../shared/protocol.ts'
 import type { CoffeeCommand } from './commands.ts'
 import { COPY, errorText } from './copy.ts'
 import type { PaneView, Port, Timer } from './port.ts'
@@ -65,6 +65,17 @@ function authLine(a: AuthState): string {
   }
 }
 
+/**
+ * How the pending sign-in is linked. On the person's own machine the short local link (it never
+ * wraps, so a terminal makes it clickable and it can even be typed); on a remote machine that
+ * link points at the wrong computer, so the full URL under a label.
+ */
+function linkOf(login: LoginInfo): { text: string; href: string; label?: string } {
+  if (login.remote) return { text: COPY.remoteLink, href: login.url, label: COPY.loginLinkLabel }
+  if (login.local) return { text: COPY.loginLink, href: login.local }
+  return { text: COPY.loginLink, href: login.url, label: COPY.loginLinkLabel }
+}
+
 export class Setup {
   /** Held from `/cbreak setup` until the setup is ready, banned, closed or its helper died. */
   private lease: Lease | null = null
@@ -76,7 +87,8 @@ export class Setup {
   private draft = ''
   private checkTimer: Timer | null = null
   private checkSeq = 0
-  private loginUrl: string | null = null
+  /** The pending sign-in (signin step, after Enter): its link and copy button are drawn. */
+  private login: LoginInfo | null = null
 
   constructor(private host: SetupHost) {}
 
@@ -124,12 +136,24 @@ export class Setup {
 
   /** The setup pane; the Controller adds the pane colors. */
   view(): Omit<Extract<PaneView, { mode: 'setup' }>, 'colors'> {
+    const login = this.step === 'signin' ? this.login : null
     return {
       mode: 'setup',
       lines: this.check ? [...this.lines, this.check] : this.lines.slice(),
       draft: this.draft,
-      placeholder: COPY.setupPlaceholder[this.step],
+      placeholder: login ? COPY.setupPlaceholder[login.remote ? 'paste' : 'waiting'] : COPY.setupPlaceholder[this.step],
+      link: login ? linkOf(login) : null,
+      copyLabel: login ? COPY.copyLink : null,
     }
+  }
+
+  /** The copy button was pressed: the full sign-in URL goes to the clipboard (it works in any browser). */
+  async copyLink(): Promise<void> {
+    const login = this.login
+    if (!login || this.step !== 'signin') return
+    const ok = await this.host.port.copy(login.url)
+    this.push(ok ? COPY.linkCopied : COPY.copyFailed(login.url))
+    this.host.port.redraw()
   }
 
   /** Awaited inside the `/cbreak` command hook, so the open answers the person and is placed; later
@@ -164,8 +188,22 @@ export class Setup {
     }
     switch (this.step) {
       case 'signin': {
-        const r = await lease.call('/login', {}) // the URL arrives as a `login` event
+        const text = value.trim()
+        this.draft = ''
+        if (/^https?:\/\//i.test(text)) {
+          // the address of the page after the sign-in, from a browser that could not reach the helper
+          const r = await lease.call('/login/finish', { url: text }) // success arrives as an `auth` event
+          if (r.ok) break
+          if (r.code === 'login_expired') this.login = null
+          this.push(errorText(r.code))
+          break
+        }
+        const had = this.login
+        const r = await lease.call('/login', {}) // the link arrives as a `login` event too
         if (!r.ok) this.push(errorText(r.code))
+        else if (had && had.url === r.data.url) {
+          if (!had.remote && this.login === had) this.push(COPY.loginAgain) // the helper opened the browser again
+        } else this.onLogin(r.data)
         break
       }
       case 'nick': {
@@ -220,15 +258,18 @@ export class Setup {
     if (this.step !== before && (this.step === 'nick' || this.step === 'rules')) void this.focus()
   }
 
-  onLogin(url: string): void {
-    if (!this.running() || this.step !== 'signin' || url === this.loginUrl) return
-    this.loginUrl = url
-    this.push(COPY.loginUrl(url))
+  /** A sign-in is pending (the helper's `login` event, or the `/login` answer, whichever is first). */
+  onLogin(info: LoginInfo): void {
+    if (!this.running() || this.step !== 'signin' || !info.url || info.url === this.login?.url) return
+    this.login = { url: info.url, local: info.local, remote: info.remote === true }
+    if (info.remote) this.push(COPY.loginRemote, COPY.loginPaste)
+    else this.push(COPY.loginOpened)
     this.host.port.redraw()
   }
 
   onError(code: string): void {
     if (!this.running()) return
+    if (code === 'login_failed') this.login = null // its link is dead; Enter starts a new sign-in
     this.push(errorText(code))
     this.host.port.redraw()
   }
@@ -265,7 +306,7 @@ export class Setup {
     this.lines = []
     this.check = null
     this.draft = ''
-    this.loginUrl = null
+    this.login = null
     this.step = 'done'
     this.follow(auth)
     await this.focus()
@@ -298,6 +339,7 @@ export class Setup {
   private enter(step: Step, text: string): void {
     if (step === this.step) return // the same state reported again
     this.step = step
+    this.login = null
     this.cancelCheck()
     this.check = null
     this.draft = ''
@@ -328,8 +370,8 @@ export class Setup {
     this.checkSeq++
   }
 
-  private push(text: string): void {
-    this.lines.push(text)
+  private push(...texts: string[]): void {
+    this.lines.push(...texts)
     if (this.lines.length > MAX_LINES) this.lines.splice(0, this.lines.length - MAX_LINES)
   }
 

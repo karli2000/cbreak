@@ -30,6 +30,9 @@ export class FakePort implements Port {
   noBun = false
   /** What `agentsBusy()` answers (subagents still working). */
   agents = false
+  /** Texts put on the clipboard, and what `copy()` answers. */
+  copies: string[] = []
+  copyResult = true
 
   private onEvent: ((e: HelperEvent) => void) | null = null
   private onExit: ((info: ExitInfo) => void) | null = null
@@ -162,6 +165,11 @@ export class FakePort implements Port {
     }
     this.timers = this.timers.filter((t) => !t.cancelled)
     this.now = end
+  }
+
+  async copy(text: string): Promise<boolean> {
+    if (this.copyResult) this.copies.push(text)
+    return this.copyResult
   }
 
   async agentsBusy(): Promise<boolean> {

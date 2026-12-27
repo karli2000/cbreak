@@ -75,12 +75,20 @@ describe('Controller setup flow', () => {
 
     await c.submit('')
     expect(port.paths()).toEqual(['/login'])
-    port.emit({ type: 'login', url: 'https://github.com/login/x' })
-    expect(setup(c).lines).toContain(COPY.loginUrl('https://github.com/login/x'))
+    port.emit({ type: 'login', url: 'https://github.com/login/x', local: 'http://127.0.0.1:4100/go/ab12cd34ef', remote: false })
+    expect(setup(c).lines).toContain(COPY.loginOpened)
+    // the long URL is not printed: the short link and the copy button stand for it
+    expect(setup(c).lines.join('\n')).not.toContain('https://github.com/login/x')
+    expect(setup(c).link).toEqual({ text: COPY.loginLink, href: 'http://127.0.0.1:4100/go/ab12cd34ef' })
+    expect(setup(c).copyLabel).toBe(COPY.copyLink)
+    expect(setup(c).placeholder).toBe(COPY.setupPlaceholder.waiting)
 
     port.emit({ type: 'auth', state: 'needs_nickname' })
     expect(setup(c).lines).toContain(COPY.pickNick)
     expect(setup(c).placeholder).toBe(COPY.setupPlaceholder.nick)
+    // signed in: the sign-in link and its button are gone
+    expect(setup(c).link).toBeNull()
+    expect(setup(c).copyLabel).toBeNull()
     c.input('ab')
     expect(setup(c).lines).toContain(errorText('nickname_invalid'))
     expect(setup(c).draft).toBe('ab')
@@ -150,8 +158,102 @@ describe('Controller setup flow', () => {
   test('login failure shows in the pane', async () => {
     const { port, c } = await make()
     await run(port, c, 'setup', { state: 'signed_out' })
+    port.emit({ type: 'login', url: 'https://github.com/login/x', local: 'http://127.0.0.1:4100/go/ab12cd34ef' })
     port.emit({ type: 'error', code: 'login_failed' })
     expect(setup(c).lines).toContain(errorText('login_failed'))
+    expect(errorText('login_failed')).toContain('Press Enter to try again')
+    // the dead link goes; Enter starts a new sign-in
+    expect(setup(c).link).toBeNull()
+    expect(setup(c).copyLabel).toBeNull()
+    expect(setup(c).placeholder).toBe(COPY.setupPlaceholder.signin)
+    await c.submit('')
+    expect(port.count('/login')).toBe(1)
+  })
+
+  test('before Enter there is no link and no copy button', async () => {
+    const { port, c } = await make()
+    await run(port, c, 'setup', { state: 'signed_out' })
+    expect(setup(c).link).toBeNull()
+    expect(setup(c).copyLabel).toBeNull()
+  })
+
+  test('the /login answer shows the link when it arrives before the event; Enter again opens GitHub again', async () => {
+    const { port, c } = await make()
+    await run(port, c, 'setup', { state: 'signed_out' })
+    const info = { url: 'https://github.com/login/x', local: 'http://127.0.0.1:4100/go/ab12cd34ef', remote: false }
+    port.answer('/login', { ok: true, data: info })
+    await c.submit('')
+    expect(setup(c).link?.href).toBe(info.local)
+    port.emit({ type: 'login', ...info }) // the same login reported again adds nothing
+    expect(setup(c).lines.filter((l) => l === COPY.loginOpened)).toHaveLength(1)
+    await c.submit('')
+    expect(port.count('/login')).toBe(2)
+    expect(setup(c).lines.at(-1)).toBe(COPY.loginAgain)
+    expect(setup(c).draft).toBe('')
+  })
+
+  test('the copy button copies the full sign-in URL', async () => {
+    const { port, c } = await make()
+    await run(port, c, 'setup', { state: 'signed_out' })
+    await c.copyLoginLink() // nothing to copy yet
+    expect(port.copies).toEqual([])
+    port.emit({ type: 'login', url: 'https://github.com/login/x', local: 'http://127.0.0.1:4100/go/ab12cd34ef' })
+    await c.copyLoginLink()
+    expect(port.copies).toEqual(['https://github.com/login/x'])
+    expect(setup(c).lines.at(-1)).toBe(COPY.linkCopied)
+    // no clipboard: the URL is printed instead, so it can be selected
+    port.copyResult = false
+    await c.copyLoginLink()
+    expect(setup(c).lines.at(-1)).toBe(COPY.copyFailed('https://github.com/login/x'))
+  })
+
+  test('a helper without the short link falls back to the sign-in URL', async () => {
+    const { port, c } = await make()
+    await run(port, c, 'setup', { state: 'signed_out' })
+    port.emit({ type: 'login', url: 'https://github.com/login/x' })
+    expect(setup(c).link).toEqual({ text: COPY.loginLink, href: 'https://github.com/login/x', label: COPY.loginLinkLabel })
+  })
+
+  test('on a remote machine the pane asks for the address of the page after the sign-in', async () => {
+    const { port, c } = await make()
+    await run(port, c, 'setup', { state: 'signed_out' })
+    await c.submit('')
+    port.emit({ type: 'login', url: 'https://github.com/login/x', local: 'http://127.0.0.1:4100/go/ab12cd34ef', remote: true })
+    expect(setup(c).lines).toContain(COPY.loginRemote)
+    expect(setup(c).lines).toContain(COPY.loginPaste)
+    expect(setup(c).lines).not.toContain(COPY.loginOpened)
+    // the short link points at the remote machine, so the full URL is the link here
+    expect(setup(c).link).toEqual({ text: COPY.remoteLink, href: 'https://github.com/login/x', label: COPY.loginLinkLabel })
+    expect(setup(c).placeholder).toBe(COPY.setupPlaceholder.paste)
+
+    // the pasted address goes to the helper; Enter on anything else is the usual sign-in
+    c.input(' http://127.0.0.1:4100/callback?n=abc&code=xyz ')
+    await c.submit(' http://127.0.0.1:4100/callback?n=abc&code=xyz ')
+    expect(port.calls.at(-1)).toEqual({ path: '/login/finish', body: { url: 'http://127.0.0.1:4100/callback?n=abc&code=xyz' } })
+    expect(setup(c).draft).toBe('')
+    expect(port.count('/login')).toBe(1)
+
+    port.answer('/login/finish', { ok: false, code: 'login_link_invalid' })
+    await c.submit('https://github.com/login/x')
+    expect(setup(c).lines.at(-1)).toBe(errorText('login_link_invalid'))
+    port.answer('/login/finish', { ok: false, code: 'login_code_rejected' })
+    await c.submit('http://127.0.0.1:4100/callback?n=abc&code=old')
+    expect(setup(c).lines.at(-1)).toBe(errorText('login_code_rejected'))
+
+    // an expired sign-in drops the link: Enter starts over
+    port.answer('/login/finish', { ok: false, code: 'login_expired' })
+    await c.submit('http://127.0.0.1:4100/callback?n=abc&code=xyz')
+    expect(setup(c).lines.at(-1)).toBe(errorText('login_expired'))
+    expect(setup(c).link).toBeNull()
+    expect(setup(c).placeholder).toBe(COPY.setupPlaceholder.signin)
+
+    // Enter again on a remote machine adds no "opened again" line (nothing opens there)
+    await c.submit('')
+    port.emit({ type: 'login', url: 'https://github.com/login/y', remote: true })
+    const n = setup(c).lines.length
+    port.answer('/login', { ok: true, data: { url: 'https://github.com/login/y', remote: true } })
+    await c.submit('')
+    expect(setup(c).lines).toHaveLength(n)
   })
 
   test('setup when already signed in', async () => {
