@@ -67,7 +67,7 @@ Moderators and admins also have `/del <nick> [reason]` (delete their latest mess
 
 ## Privacy
 
-The mod sees prompts and tool calls (it has to, to detect busy and idle), but never sends them anywhere. The only data that leaves your machine: the auth token, the room name, the chat text you typed, and the reports you filed.
+To know when Claude is busy, the mod listens for the start and end of each turn. Claude Code hands it your prompt and Claude's answer with those events, and the list of running subagents. The mod uses only the timing and never sends any of it anywhere, and it has no hook on tool calls. The only data that leaves your machine: the auth token, the room name, the chat text you typed, and the reports you filed.
 
 The code, prompts, file names and project data never leave your machine, and the backend has no place to store them.
 
@@ -104,6 +104,7 @@ Moderators use the moderator site: https://mod.cbreak.dev (sign in with GitHub).
 - **Signing in on a remote machine** (SSH, a container, Codespaces): open the sign-in link in the browser on your own computer. After you sign in, the browser lands on a `127.0.0.1` page that may not load there; copy that page's address from the address bar, paste it into the setup pane and press Enter. If cbreak does not notice that it runs remotely, start Claude Code with `CBREAK_REMOTE=1`.
 - **The pane does not show up**: your terminal is probably narrower than about 144 columns. Use `/cbreak` while Claude is busy, or widen the terminal.
 - **A stale helper**: the mod starts a small background helper (`cbreakd`) that exits on its own when Claude Code closes, or after 60 seconds without hearing from the mod. If something looks stuck, restart Claude Code.
+- **"A hook may approve or rewrite every tool call before you're asked"**: Claude Code shows this warning on the plugin's page in `/plugin`, with the line "Couldn't check what this hook does". It could not check what the hooks do, so it names the most a hook could do. Every plugin whose hooks are code gets it: a test plugin that only listens for the start of a session shows the same two lines (Claude Code 2.1.358). cbreak has no hook on tool calls, so it cannot approve or change one. It listens for the start and end of a session and of a turn and for a prompt being sent, and it handles its own `/cbreak` command and pane. To check this yourself, clone this repository and run `claude plugin validate plugin`, which lists every hook; the code is in [plugin/hooks/register.ts](plugin/hooks/register.ts).
 - Anything else: https://github.com/karli2000/cbreak/issues
 
 ## Development

@@ -30,7 +30,7 @@
 
 <h2 id="short">The short version</h2>
 <ul>
-  <li>The plugin sees your prompts and tool calls, because it has to know when Claude is busy. It never sends them anywhere. No prompts, code, file names or project data are stored, and the backend has no place for them.</li>
+  <li>The plugin has to know when Claude is busy, so Claude Code tells it when a turn starts and ends, with your prompt and Claude's answer attached, and which subagents are running. The plugin uses only the timing and never sends any of that anywhere, and it has no hook on tool calls. No prompts, code, file names or project data are stored, and the backend has no place for them.</li>
   <li>Only four things leave your computer: your sign-in token, the room name, what you type in the chat, and reports you file.</li>
   <li>Chat messages are deleted after 15 minutes. Other people only ever see your nickname.</li>
   <li>This website sets no cookies, runs no analytics and loads nothing from other sites.</li>

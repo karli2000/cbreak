@@ -31,7 +31,7 @@ In the chat pane: type to send, `/me <action>`, `/report <nick> <reason>`, `/lea
 
 ## Privacy
 
-The mod sees prompts and tool calls (it has to, to detect busy and idle), but never sends them anywhere. The only data that leaves your machine: the auth token, the room name, the chat text you typed, and the reports you filed.
+To know when Claude is busy, the mod listens for the start and end of each turn. Claude Code hands it your prompt and Claude's answer with those events, and the list of running subagents. The mod uses only the timing and never sends any of it anywhere, and it has no hook on tool calls. The only data that leaves your machine: the auth token, the room name, the chat text you typed, and the reports you filed.
 
 ## Problems
 
